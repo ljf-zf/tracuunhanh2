@@ -54,3 +54,12 @@ Tiếp theo kiểm tra `/api/search?q=<mã-đơn-thật>`. Lỗi `Máy chủ ch�
 - `In vận đơn Sapo` dùng Sapo Print Bridge Extension trên Edge để kích hoạt endpoint in gốc trong phiên Sapo, nhận PDF từ notification rồi chuyển tới Agent. Cần cài SumatraPDF để in PDF.
 - Cần tạo Secret `PRINT_AGENT_TOKEN`, `PRINT_WEB_PIN` và `SAPO_BRIDGE_TOKEN` trên Cloudflare trước khi deploy tính năng in. Cài extension `sapo-bridge-extension` trên Edge và SumatraPDF trên Windows để dùng nút `In vận đơn Sapo`.
 - Xem `PRINT-AGENT-HUONG-DAN.md` để cài đặt Agent, SumatraPDF và Sapo Print Bridge Extension.
+
+## inviettelpost
+
+Trang in QR tối giản tại `/qr-studio.html`:
+1. Quét QR bằng camera điện thoại.
+2. Chỉnh sửa nội dung đã quét.
+3. In một mã QR trên giấy A6 qua Windows Print Agent.
+
+Tính năng dùng chung Print Broker hiện tại, không thay thế các luồng in bill/vận đơn Sapo. Cần cấu hình Secret `PRINT_WEB_PIN` cùng `PRINT_AGENT_TOKEN`, chạy Print Agent phiên bản 2.3.0 trở lên và cài khổ giấy A6 trong driver máy in. Xem `QR-STUDIO-README.md` để biết chi tiết.

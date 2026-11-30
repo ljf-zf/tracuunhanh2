@@ -10,7 +10,8 @@ const WebSocket = require('ws');
 const ROOT = __dirname;
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 const PRINT_SCRIPT = path.join(ROOT, 'print.ps1');
-const VERSION = '2.2.0';
+const QR_PRINT_SCRIPT = path.join(ROOT, 'print-qr.ps1');
+const VERSION = '2.3.0';
 let socket = null;
 let reconnectTimer = null;
 let heartbeatTimer = null;
@@ -32,6 +33,7 @@ function loadConfig() {
   if (!/^https:\/\//i.test(workerUrl)) throw new Error('workerUrl phải là địa chỉ HTTPS của Cloudflare Worker.');
   if (agentToken.length < 24) throw new Error('agentToken chưa hợp lệ hoặc quá ngắn.');
   if (!fs.existsSync(PRINT_SCRIPT)) throw new Error('Không tìm thấy print.ps1.');
+  if (!fs.existsSync(QR_PRINT_SCRIPT)) throw new Error('Không tìm thấy print-qr.ps1.');
   return {
     ...config,
     workerUrl,
@@ -250,6 +252,67 @@ async function runOriginalPdf(message) {
   }
 }
 
+
+async function runQrPrint(message) {
+  const raw = String(message.imageBase64 || '');
+  if (!/^[A-Za-z0-9+/]+=*$/.test(raw) || raw.length < 100 || raw.length > 10 * 1024 * 1024) {
+    throw new Error('Ảnh QR không hợp lệ hoặc vượt giới hạn 7 MB.');
+  }
+  const png = Buffer.from(raw, 'base64');
+  if (png.length < 8 || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {
+    throw new Error('Dữ liệu gửi đến không phải ảnh PNG.');
+  }
+  const copies = Math.max(1, Math.min(20, Number(message.copies) || 1));
+  const imagePath = path.join(os.tmpdir(), `qr-studio-${Date.now()}-${process.pid}.png`);
+  const payloadPath = path.join(os.tmpdir(), `qr-studio-${Date.now()}-${process.pid}.json`);
+  try {
+    fs.writeFileSync(imagePath, png, { flag: 'wx' });
+    fs.writeFileSync(payloadPath, JSON.stringify({ printerName: config.printerName, imagePath, copies }), { flag: 'wx' });
+    const result = await new Promise((resolve, reject) => {
+      const child = spawn('powershell.exe', [
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', QR_PRINT_SCRIPT, '-PayloadPath', payloadPath
+      ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '', stderr = '';
+      child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+      child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+      child.on('error', error => reject(new Error(`Không chạy được Windows GDI: ${error.message}`)));
+      child.on('close', code => {
+        if (code !== 0) return reject(new Error((stderr || stdout || `PowerShell kết thúc mã ${code}`).trim().slice(0, 1200)));
+        try {
+          const line = stdout.trim().split(/\r?\n/).filter(Boolean).at(-1) || '{}';
+          const response = JSON.parse(line);
+          if (!response.ok) reject(new Error(response.error || 'Windows không tiếp nhận lệnh in QR.'));
+          else resolve(response);
+        } catch (error) { reject(new Error(`Phản hồi Windows GDI không hợp lệ: ${error.message}`)); }
+      });
+    });
+    return { ok: true, message: result.message, printerName: result.printerName || config.printerName || 'Máy in mặc định Windows' };
+  } finally {
+    try { fs.unlinkSync(imagePath); } catch (_) {}
+    try { fs.unlinkSync(payloadPath); } catch (_) {}
+  }
+}
+
+async function handleQrPrint(message) {
+  const requestId = String(message.requestId || '');
+  if (!requestId) return;
+  if (busy) {
+    send({ type: 'print-qr-result', requestId, ok: false, error: 'Print Agent đang xử lý một lệnh in khác.' });
+    return;
+  }
+  busy = true;
+  log(`Nhận yêu cầu in QR A6 (${Math.max(1, Math.min(20, Number(message.copies) || 1))} bản).`);
+  try {
+    const result = await runQrPrint(message);
+    log(`Windows Print Spooler đã tiếp nhận lệnh QR qua ${result.printerName}.`);
+    send({ type: 'print-qr-result', requestId, ok: true, message: result.message, printerName: result.printerName });
+  } catch (error) {
+    log(`Lỗi in QR: ${error.message}`);
+    send({ type: 'print-qr-result', requestId, ok: false, error: error.message });
+  } finally { busy = false; }
+}
+
 async function handleOriginalPrint(message) {
   const requestId = String(message.requestId || '');
   if (!requestId) return;
@@ -321,6 +384,7 @@ function connect() {
     try { message = JSON.parse(raw.toString('utf8')); } catch (_) { return; }
     if (message.type === 'connected') log(message.message || 'Kết nối đã sẵn sàng.');
     if (message.type === 'print') handlePrint(message);
+    if (message.type === 'print-qr') handleQrPrint(message);
     if (message.type === 'print-original') handleOriginalPrint(message);
   });
   next.on('close', (code, reason) => {
