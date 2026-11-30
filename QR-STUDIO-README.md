@@ -1,13 +1,20 @@
-# QR Studio A6
+# inviettelpost
 
-QR Studio is served at `/qr-studio.html`. It scans QR from camera or image, lets the user edit exact text, generates a high-resolution A6 raster (839x1183 px at 203 DPI), and sends it to the existing Windows Print Agent through the Cloudflare PrintBroker.
+Trang web tối giản để quét mã QR, chỉnh sửa nội dung đã đọc và in mã QR ra giấy A6.
 
-## Requirements
-- Cloudflare Worker secrets: existing `PRINT_AGENT_TOKEN` and `PRINT_WEB_PIN`.
-- Windows Print Agent updated with QR message support.
-- Windows printer driver configured with A6 stock (105x148 mm); the agent selects the A6 form by name or dimensions.
-- Phone and Windows PC need Internet access; PC and Agent only need to be on during store work.
+## Chức năng
+1. **Quét QR** bằng camera sau của điện thoại.
+2. **Chỉnh sửa nội dung** trong ô văn bản sau khi quét.
+3. **In** một mã QR khổ A6 (105 × 148 mm), 203 DPI, qua Windows Print Agent hiện có.
 
-Open `/qr-studio.html` on the phone. Print PIN is requested on first print per tab and held only in sessionStorage.
+## Yêu cầu vận hành
+- Cloudflare Worker phải có các secrets hiện hữu: `PRINT_AGENT_TOKEN` và `PRINT_WEB_PIN`.
+- Windows Print Agent cần chạy phiên bản từ nhánh này (Agent 2.3.0 trở lên).
+- Driver máy in Windows phải có khổ giấy A6 (105 × 148 mm).
+- Điện thoại truy cập trang bằng HTTPS và cho phép quyền camera.
+- Máy tính cửa hàng phải bật và Print Agent phải kết nối Internet.
 
-The Agent reports that Windows Print Spooler accepted the job; it cannot verify that paper physically exited the printer.
+Mở `/qr-studio.html` trên điện thoại. Lần in đầu tiên trong mỗi tab sẽ yêu cầu PIN; PIN chỉ được giữ trong `sessionStorage` của tab đó.
+
+## Giới hạn xác nhận
+Phản hồi thành công có nghĩa Windows Print Spooler đã nhận lệnh in. Print Agent không thể xác nhận giấy đã thực sự ra khỏi máy in. Hệ thống không tự động gửi lại lệnh khi timeout để tránh in trùng.
