@@ -135,7 +135,9 @@ async function printQrOrder(orderKey, button) {
     const ctx = page.getContext('2d');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, page.width, page.height);
-    const side = 700;
+    // QR square: 45 mm at 203 DPI = about 360 printer pixels.
+    // Center the QR on the 75 x 100 mm white page canvas.
+    const side = 360;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(qrCanvas, (page.width - side) / 2, (page.height - side) / 2, side, side);
       const imageBase64 = page.toDataURL('image/png').split(',')[1];
