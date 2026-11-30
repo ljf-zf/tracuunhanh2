@@ -135,11 +135,29 @@ async function printQrOrder(orderKey, button) {
     const ctx = page.getContext('2d');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, page.width, page.height);
-    // QR square: 45 mm at 203 DPI = about 360 printer pixels.
-    // Center the QR on the 75 x 100 mm white page canvas.
-    const side = 360;
+    // QR square: 35 mm at 203 DPI = about 280 printer pixels.
+    // Center the QR + order-code group on the 75 x 100 mm white label.
+    const side = 280;
+    const gap = 70;
+    const codeFontSize = 26;
+    const codeText = String(order.code).trim();
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(qrCanvas, (page.width - side) / 2, (page.height - side) / 2, side, side);
+    const qrX = (page.width - side) / 2;
+    const groupHeight = side + gap + codeFontSize;
+    const qrY = (page.height - groupHeight) / 2;
+    ctx.drawImage(qrCanvas, qrX, qrY, side, side);
+
+    // Print only the order code beneath the QR, with generous separation.
+    ctx.fillStyle = '#000000';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = `bold ${codeFontSize}px Arial, sans-serif`;
+    while (ctx.measureText(codeText).width > page.width - 48 && ctx.font.match(/(\\d+)px/)) {
+      const currentSize = Number(ctx.font.match(/(\\d+)px/)[1]);
+      if (currentSize <= 16) break;
+      ctx.font = `bold ${currentSize - 1}px Arial, sans-serif`;
+    }
+    ctx.fillText(codeText, page.width / 2, qrY + side + gap + codeFontSize);
       const imageBase64 = page.toDataURL('image/png').split(',')[1];
 
       const response = await fetch('/api/qr-print', {
