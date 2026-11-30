@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const textEl=$('qrText');
-let scanner=null, scanning=false, currentPng='';
+let scanner=null, scanning=false;
 function setStatus(message,kind=''){const el=$('status');el.textContent=message;el.className='status '+kind;}
 async function makePrintImage(){
  const value=textEl.value;
@@ -15,8 +15,13 @@ async function makePrintImage(){
  return page.toDataURL('image/png').split(',')[1];
 }
 async function stopScanner(){
- if(scanner&&scanning){try{await scanner.stop();}catch(_){}scanning=false;}
+ if(scanner&&scanning){
+  try{await scanner.stop();}catch(_){}
+  try{await scanner.clear();}catch(_){}
+ }
+ scanner=null;scanning=false;
  $('reader').classList.add('hidden');
+ $('startScan').innerHTML='<span aria-hidden="true">⌗</span> Quét QR';
 }
 async function onScan(decoded){
  textEl.value=decoded;
@@ -32,19 +37,25 @@ $('startScan').addEventListener('click',async()=>{
   scanner=new Html5Qrcode('reader');
   await scanner.start({facingMode:'environment'},{fps:12,qrbox:{width:230,height:230}},onScan,()=>{});
   scanning=true;
+  $('startScan').innerHTML='<span aria-hidden="true">×</span> Dừng quét';
   setStatus('Đưa mã QR vào khung camera.');
- }catch(error){setStatus('Không mở được camera: '+error);}
+ }catch(error){
+  try{if(scanner)await scanner.clear();}catch(_){}
+  scanner=null;scanning=false;$('reader').classList.add('hidden');
+  setStatus('Không mở được camera: '+error);
+ }
 });
 async function printNow(){
  const btn=$('printBtn');btn.disabled=true;btn.textContent='Đang in…';
  try{
-  currentPng=await makePrintImage();
+  if(!window.QRCode)throw new Error('Không tải được thư viện tạo QR. Hãy tải lại trang.');
+  const imageBase64=await makePrintImage();
   let pin=sessionStorage.getItem('qr_print_pin')||'';
   if(!pin){pin=prompt('Nhập mã PIN in:')||'';if(!pin)throw new Error('Đã hủy lệnh in.');}
   const response=await fetch('/api/qr-print',{
    method:'POST',
    headers:{'content-type':'application/json','x-print-pin':pin},
-   body:JSON.stringify({imageBase64:currentPng,copies:1,jobName:'inviettelpost-A6'})
+   body:JSON.stringify({imageBase64,copies:1,jobName:'inviettelpost-A6'})
   });
   const data=await response.json().catch(()=>({}));
   if(response.status===401){sessionStorage.removeItem('qr_print_pin');throw new Error('PIN không đúng.');}
