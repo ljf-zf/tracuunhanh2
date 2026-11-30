@@ -1,6 +1,11 @@
 param([Parameter(Mandatory=$true)][string]$PayloadPath)
 $ErrorActionPreference='Stop'
-function Result([bool]$Ok,[string]$Message,[string]$Printer='',[string]$ErrorText=''){[Console]::Out.WriteLine((([ordered]@{ok=$Ok;message=$Message;printerName=$Printer;error=$ErrorText})|ConvertTo-Json -Compress))}
+function Clean([string]$Value){ if($null -eq $Value){return ''}; return (($Value -replace '[\x00-\x1F\x7F]+',' ') -replace '\s+',' ').Trim() }
+function Result([bool]$Ok,[string]$Message,[string]$Printer='',[string]$ErrorText=''){
+ $obj=[ordered]@{ok=$Ok;message=(Clean $Message);printerName=(Clean $Printer);error=(Clean $ErrorText)}
+ $json=ConvertTo-Json -InputObject $obj -Compress -Depth 4
+ [Console]::Out.WriteLine($json)
+}
 try{
  if(-not(Test-Path -LiteralPath $PayloadPath)){throw 'Missing QR print payload.'}
  $payload=Get-Content -LiteralPath $PayloadPath -Raw -Encoding UTF8|ConvertFrom-Json
@@ -16,16 +21,28 @@ try{
  $imagePath=[string]$payload.imagePath
  if(-not(Test-Path -LiteralPath $imagePath)){throw 'QR raster image not found.'}
  $copies=[Math]::Max(1,[Math]::Min(20,[int]$payload.copies))
- $image=New-Object System.Drawing.Bitmap($imagePath);$image.SetResolution(203,203)
+ $image=New-Object System.Drawing.Bitmap($imagePath)
+ $image.SetResolution(203,203)
  $doc=New-Object System.Drawing.Printing.PrintDocument
- $doc.PrinterSettings=$settings;$doc.DocumentName='QR Studio 75x100mm';$doc.PrintController=New-Object System.Drawing.Printing.StandardPrintController
- $script:remaining=$copies;$script:img=$image
+ $doc.PrinterSettings=$settings
+ $doc.DocumentName='QR Studio 75x100mm'
+ $doc.PrintController=New-Object System.Drawing.Printing.StandardPrintController
+ $doc.DefaultPageSettings.PaperSize=$paper
+ $script:remaining=$copies
+ $script:img=$image
  $doc.add_PrintPage({param($sender,$e)
   $e.Graphics.PageUnit=[System.Drawing.GraphicsUnit]::Display
   $e.Graphics.DrawImageUnscaled($script:img,0,0)
   $script:remaining--
   $e.HasMorePages=($script:remaining -gt 0)
  })
- $doc.Print();$image.Dispose();$doc.Dispose()
+ $doc.Print()
+ $image.Dispose()
+ $doc.Dispose()
  Result $true ("Windows Print Spooler đã tiếp nhận {0} bản QR khổ 75 x 100 mm." -f $copies) $settings.PrinterName
-}catch{Result $false '' '' $_.Exception.Message;exit 1}
+}catch{
+ $msg=$_.Exception.Message
+ if($_.InvocationInfo -and $_.InvocationInfo.PositionMessage){$msg += ' '+$_.InvocationInfo.PositionMessage}
+ Result $false '' '' $msg
+ exit 1
+}
