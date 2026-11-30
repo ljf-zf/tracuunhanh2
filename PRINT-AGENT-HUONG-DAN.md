@@ -1,6 +1,6 @@
 # Hướng dẫn cài Print Agent Windows
 
-Print Agent nhận lệnh in trực tiếp qua WebSocket bảo mật từ Cloudflare Worker. Agent giữ nguyên chức năng in bill dựng từ dữ liệu đơn và bổ sung in PDF vận đơn gốc do Sapo tạo. Agent **không có hàng đợi**: khi máy tính tắt hoặc mất kết nối, web báo lỗi và không lưu lệnh để in bù.
+Print Agent nhận lệnh in trực tiếp qua WebSocket bảo mật từ Cloudflare Worker. Agent giữ nguyên chức năng in bill dựng từ dữ liệu đơn, in PDF vận đơn gốc do Sapo tạo và bổ sung in mã QR A6 cho inviettelpost. Phiên bản Agent cho QR là 2.3.0 trở lên. Agent **không có hàng đợi**: khi máy tính tắt hoặc mất kết nối, web báo lỗi và không lưu lệnh để in bù.
 
 ## 1. Chuẩn bị Secret trên Cloudflare
 
@@ -64,7 +64,18 @@ Chức năng in vận đơn gốc cần SumatraPDF trên Windows để gửi PDF
 - Nếu điền tên máy in trong config, tên đó phải khớp chính xác với tên Windows hiển thị.
 - Khổ giấy và loại media hiện dùng theo cấu hình của driver Windows; chưa cố định trong mã nguồn để có thể tinh chỉnh sau khi xác nhận model và giấy thực tế.
 
-## 6. Dùng từ điện thoại
+## 6. In QR A6 bằng inviettelpost
+
+1. Cập nhật thư mục Print Agent từ nhánh đã triển khai, bảo đảm có file `print-qr.ps1` và Agent phiên bản 2.3.0 trở lên.
+2. Mở Printing Preferences của driver máy in Windows và bật/khai báo khổ giấy A6 (105 × 148 mm).
+3. Mở trang `/qr-studio.html` trên điện thoại bằng HTTPS và cho phép quyền camera.
+4. Nhấn **Quét QR**, đưa mã vào khung camera, sau đó chỉnh sửa nội dung nếu cần.
+5. Nhấn **In** và nhập `PRINT_WEB_PIN` nếu được hỏi.
+6. Giữ máy tính cửa hàng bật và Print Agent đang kết nối. Nếu Agent offline, website báo lỗi và không tự gửi lại lệnh.
+
+Mỗi lần bấm in tạo một bản QR A6, 203 DPI. Thành công chỉ xác nhận Windows Print Spooler đã nhận lệnh; cần in thử thực tế để căn chỉnh khổ giấy và lề theo model máy in.
+
+## 7. Dùng từ điện thoại
 
 1. Bật máy tính Windows tại cửa hàng.
 2. Chạy `start-agent-hidden.vbs` hoặc `npm start` trong thư mục Agent.
@@ -75,11 +86,11 @@ Chức năng in vận đơn gốc cần SumatraPDF trên Windows để gửi PDF
 7. Nhập `PRINT_WEB_PIN` khi được hỏi.
 8. Web gửi lệnh trực tiếp đến Agent; Agent sử dụng driver Windows để gửi lệnh vào Windows Print Spooler.
 
-## 7. Tự chạy khi đăng nhập Windows (tùy chọn)
+## 8. Tự chạy khi đăng nhập Windows (tùy chọn)
 
 Nhấn `Win + R`, nhập `shell:startup`, rồi tạo shortcut đến `start-agent-hidden.vbs` trong thư mục này. Node.js phải được cài và nằm trong PATH. Agent sẽ chạy nền sau khi người dùng đăng nhập Windows và tự kết nối lại khi Internet chập chờn.
 
-## 8. Giới hạn cần biết
+## 9. Giới hạn cần biết
 
 - Không có hàng đợi in và không tự in bù khi Agent offline.
 - Một thời điểm chỉ xử lý một lệnh in; yêu cầu khác trong lúc đang in sẽ nhận lỗi `409`, không được xếp hàng.
@@ -89,7 +100,7 @@ Nhấn `Win + R`, nhập `shell:startup`, rồi tạo shortcut đến `start-age
 - Web PIN và Agent token là hai lớp bảo vệ khác nhau. Không chia sẻ PIN in rộng rãi; thay token nếu nghi ngờ Agent bị lộ.
 
 
-## 9. Cài Sapo Print Bridge Extension trên Edge
+## 10. Cài Sapo Print Bridge Extension trên Edge
 
 1. Mở `edge://extensions` và bật **Developer mode**.
 2. Chọn **Load unpacked**, trỏ tới thư mục `sapo-bridge-extension` trong source ZIP.
