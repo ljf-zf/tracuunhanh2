@@ -1,13 +1,13 @@
 # Hướng dẫn cài Print Agent Windows
 
-Print Agent nhận lệnh in trực tiếp qua WebSocket bảo mật từ Cloudflare Worker. Agent giữ nguyên chức năng in bill dựng từ dữ liệu đơn, in PDF vận đơn gốc do Sapo tạo và bổ sung in mã QR A6 cho inviettelpost. Phiên bản Agent cho QR là 2.3.0 trở lên. Agent **không có hàng đợi**: khi máy tính tắt hoặc mất kết nối, web báo lỗi và không lưu lệnh để in bù.
+Print Agent nhận lệnh in trực tiếp qua WebSocket bảo mật từ Cloudflare Worker. Agent giữ nguyên chức năng in bill dựng từ dữ liệu đơn, in PDF vận đơn gốc do Sapo tạo và bổ sung in mã QR A6 từ nút `In QR` trên từng đơn trong website Tra cứu nhanh. Phiên bản Agent hỗ trợ in QR là 2.3.0 trở lên. Agent **không có hàng đợi**: khi máy tính tắt hoặc mất kết nối, web báo lỗi và không lưu lệnh để in bù.
 
 ## 1. Chuẩn bị Secret trên Cloudflare
 
 Trong Cloudflare Dashboard → Workers & Pages → Worker đang chạy website → Settings → Variables and Secrets, tạo các Secret sau ở môi trường Production:
 
 - `PRINT_AGENT_TOKEN`: chuỗi ngẫu nhiên dài tối thiểu 32 ký tự. Dùng cùng giá trị trong `print-agent/config.json`.
-- `PRINT_WEB_PIN`: mã PIN do cửa hàng tự chọn, nên dùng 8–12 chữ số/ký tự. Người thao tác nhập mã này khi bấm in lần đầu trong mỗi tab web.
+- `PRINT_WEB_PIN`: mã PIN do cửa hàng tự chọn, nên dùng 8–12 chữ số/ký tự. Người thao tác nhập mã này khi bấm `In QR` lần đầu trong mỗi tab web.
 - Giữ nguyên `SAPO_SYNC_SECRET` đang dùng cho chức năng đồng bộ xác thực Sapo.
 
 Tạo thêm Secret `SAPO_BRIDGE_TOKEN` bằng một chuỗi riêng (không dùng lại `PRINT_AGENT_TOKEN`). Có thể tạo token ngẫu nhiên bằng Node.js:
@@ -64,7 +64,7 @@ Chức năng in vận đơn gốc cần SumatraPDF trên Windows để gửi PDF
 - Nếu điền tên máy in trong config, tên đó phải khớp chính xác với tên Windows hiển thị.
 - Khổ giấy và loại media hiện dùng theo cấu hình của driver Windows; chưa cố định trong mã nguồn để có thể tinh chỉnh sau khi xác nhận model và giấy thực tế.
 
-## 6. In QR A6 bằng inviettelpost
+## 6. In QR A6 bằng Tra cứu nhanh
 
 1. Cập nhật thư mục Print Agent từ nhánh đã triển khai, bảo đảm có file `print-qr.ps1` và Agent phiên bản 2.3.0 trở lên.
 2. Mở Printing Preferences của driver máy in Windows và bật/khai báo khổ giấy A6 (105 × 148 mm).
