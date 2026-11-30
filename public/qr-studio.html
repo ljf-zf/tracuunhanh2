@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111827"><title>QR Studio</title>
+<link rel="stylesheet" href="/qr-studio.css">
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+<header class="top"><div class="brand"><span class="brand-icon">▦</span><div><b>QR STUDIO</b><small>Quét · Chỉnh sửa · In A6</small></div></div><span id="printerState" class="state off">Đang kiểm tra máy in…</span></header>
+<main>
+<section class="hero"><div><p class="eyebrow">QR WORKSPACE</p><h1>Quét mã.<br><em>Sửa nội dung.</em><br>In ngay.</h1><p class="sub">Tạo và in tem QR qua máy tính cửa hàng.</p></div></section>
+<section class="panel">
+<div class="section-head"><div><span class="step">01</span><h2>Quét mã QR</h2></div><span class="muted">Camera hoặc ảnh</span></div>
+<div class="scan-actions"><button id="startScan" class="btn dark">◎ Mở camera</button><label class="btn light file-btn">▧ Chọn ảnh<input id="imageFile" type="file" accept="image/*"></label></div>
+<div id="reader" class="reader hidden"></div><p id="scanStatus" class="hint">Có thể quét trực tiếp bằng camera sau khi cấp quyền.</p>
+</section>
+<section class="panel">
+<div class="section-head"><div><span class="step">02</span><h2>Nội dung QR</h2></div><button id="clearText" class="text-btn">Xóa nội dung</button></div>
+<textarea id="qrText" rows="4" placeholder="Quét QR hoặc nhập nội dung tại đây…"></textarea>
+<div class="field-row"><label for="caption">Dòng chữ bên dưới (tùy chọn)</label><input id="caption" placeholder="Ví dụ: SKU / mã sản phẩm"></div>
+<div class="field-grid"><div class="field-row"><label for="qrSize">Kích thước QR</label><select id="qrSize"><option value="420">Lớn</option><option value="360" selected>Vừa</option><option value="300">Nhỏ</option></select></div><div class="field-row"><label for="copies">Số bản in</label><input id="copies" type="number" min="1" max="20" value="1"></div></div>
+</section>
+<section class="panel preview-panel">
+<div class="section-head"><div><span class="step">03</span><h2>Xem trước tem A6</h2></div><span class="paper-tag">105 × 148 mm</span></div>
+<div class="preview-wrap"><div id="previewPaper" class="paper"><div id="paperCaption" class="paper-caption"></div><canvas id="previewQr" width="360" height="360"></canvas><div id="paperText" class="paper-text">Nội dung QR</div><div class="paper-foot">QR STUDIO</div></div></div>
+<p class="hint">Bản in đen trắng, nền trắng, khổ A6. Máy tính phải bật và Print Agent đang kết nối.</p>
+<button id="printBtn" class="btn print-btn">▣ IN NGAY</button>
+<div id="printStatus" class="print-status" role="status">Sẵn sàng tạo mã QR.</div>
+</section>
+</main>
+<footer>QR Studio · In qua máy tính Windows của cửa hàng</footer>
+<script src="/qr-studio.js"></script>
+</body></html>
