@@ -47,9 +47,11 @@ $('startScan').addEventListener('click',async()=>{
 });
 $('imageFile').addEventListener('change',async e=>{
  const file=e.target.files?.[0];if(!file)return;
+ $('reader').classList.remove('hidden');
  try{const q=new Html5Qrcode('reader');const decoded=await q.scanFile(file,true);textEl.value=decoded;await renderQr();$('scanStatus').textContent='Đã đọc QR từ ảnh.';}
  catch(err){$('scanStatus').textContent='Không tìm thấy QR trong ảnh: '+err;}
  e.target.value='';
+ $('reader').classList.add('hidden');
 });
 async function updateStatus(){
  try{const r=await fetch('/api/print/status',{cache:'no-store'});const d=await r.json();const on=r.ok&&d.connected;$('printerState').textContent=on?'Máy tính đã kết nối':'Máy tính ngoại tuyến';$('printerState').className='state '+(on?'on':'off');}
