@@ -529,11 +529,6 @@ async function handleOriginalPrintRequest(request, env) {
 
 async function handleQrPrintRequest(request, env) {
   if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed.' }, 405);
-  const expectedPin = String(env.PRINT_WEB_PIN || '');
-  const suppliedPin = String(request.headers.get('x-print-pin') || '');
-  if (!expectedPin || !constantTimeEqual(suppliedPin, expectedPin)) {
-    return json({ ok: false, error: 'PIN in không đúng.' }, 401);
-  }
   const bodyText = await request.text();
   if (bodyText.length > 10 * 1024 * 1024) return json({ ok: false, error: 'Ảnh QR vượt giới hạn 7 MB.' }, 413);
   let payload;
