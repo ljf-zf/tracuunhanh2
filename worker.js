@@ -542,6 +542,15 @@ async function handleQrPrintRequest(request, env) {
   if (!/^[A-Za-z0-9+/]+=*$/.test(imageBase64) || imageBase64.length < 100 || imageBase64.length > 9 * 1024 * 1024) {
     return json({ ok: false, error: 'Ảnh QR không hợp lệ hoặc quá lớn.' }, 400);
   }
+  try {
+    const pngHeader = atob(imageBase64.slice(0, 16));
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (signature.some((byte, index) => pngHeader.charCodeAt(index) !== byte)) {
+      return json({ ok: false, error: 'Dữ liệu gửi đến không phải ảnh PNG.' }, 400);
+    }
+  } catch {
+    return json({ ok: false, error: 'Ảnh QR không hợp lệ.' }, 400);
+  }
   const copies = Math.max(1, Math.min(20, Number(payload.copies) || 1));
   if (!env.PRINT_BROKER) return json({ ok: false, error: 'Print Broker chưa được cấu hình.' }, 503);
   const id = env.PRINT_BROKER.idFromName('store-printer');
