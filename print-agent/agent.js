@@ -10,7 +10,8 @@ const WebSocket = require('ws');
 const ROOT = __dirname;
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 const PRINT_SCRIPT = path.join(ROOT, 'print.ps1');
-const VERSION = '2.2.0';
+const QR_PRINT_SCRIPT = path.join(ROOT, 'print-qr.ps1');
+const VERSION = '2.3.0';
 let socket = null;
 let reconnectTimer = null;
 let heartbeatTimer = null;
@@ -32,6 +33,7 @@ function loadConfig() {
   if (!/^https:\/\//i.test(workerUrl)) throw new Error('workerUrl phải là địa chỉ HTTPS của Cloudflare Worker.');
   if (agentToken.length < 24) throw new Error('agentToken chưa hợp lệ hoặc quá ngắn.');
   if (!fs.existsSync(PRINT_SCRIPT)) throw new Error('Không tìm thấy print.ps1.');
+  if (!fs.existsSync(QR_PRINT_SCRIPT)) throw new Error('Không tìm thấy print-qr.ps1.');
   return {
     ...config,
     workerUrl,
@@ -269,7 +271,7 @@ async function runQrPrint(message) {
     const result = await new Promise((resolve, reject) => {
       const child = spawn('powershell.exe', [
         '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-        '-File', path.join(ROOT, 'print-qr.ps1'), '-PayloadPath', payloadPath
+        '-File', QR_PRINT_SCRIPT, '-PayloadPath', payloadPath
       ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '', stderr = '';
       child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
