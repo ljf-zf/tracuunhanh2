@@ -527,6 +527,31 @@ async function handleOriginalPrintRequest(request, env) {
   });
 }
 
+async function handleQrPrintRequest(request, env) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed.' }, 405);
+  const expectedPin = String(env.PRINT_WEB_PIN || '');
+  const suppliedPin = String(request.headers.get('x-print-pin') || '');
+  if (!expectedPin || !constantTimeEqual(suppliedPin, expectedPin)) {
+    return json({ ok: false, error: 'PIN in không đúng.' }, 401);
+  }
+  const bodyText = await request.text();
+  if (bodyText.length > 10 * 1024 * 1024) return json({ ok: false, error: 'Ảnh QR vượt giới hạn 7 MB.' }, 413);
+  let payload;
+  try { payload = JSON.parse(bodyText); } catch { return json({ ok: false, error: 'Dữ liệu in QR không hợp lệ.' }, 400); }
+  const imageBase64 = String(payload?.imageBase64 || '');
+  if (!/^[A-Za-z0-9+/]+=*$/.test(imageBase64) || imageBase64.length < 100 || imageBase64.length > 9 * 1024 * 1024) {
+    return json({ ok: false, error: 'Ảnh QR không hợp lệ hoặc quá lớn.' }, 400);
+  }
+  const copies = Math.max(1, Math.min(20, Number(payload.copies) || 1));
+  if (!env.PRINT_BROKER) return json({ ok: false, error: 'Print Broker chưa được cấu hình.' }, 503);
+  const id = env.PRINT_BROKER.idFromName('store-printer');
+  return env.PRINT_BROKER.get(id).fetch('https://print-broker/dispatch-qr', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ imageBase64, copies, jobName: 'QR Studio A6' })
+  });
+}
+
 async function handlePrintRequest(request, env) {
   if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed.' }, 405);
   const bodyText = await request.text();
@@ -719,6 +744,37 @@ export class PrintBroker {
       } finally { this.busy = false; }
     }
 
+    if (url.pathname.endsWith('/dispatch-qr') && request.method === 'POST') {
+      if (this.busy) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
+      const sockets = this.state.getWebSockets().filter(socket => (socket.deserializeAttachment() || {}).role !== 'bridge');
+      if (!sockets.length) return json({ ok: false, error: 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent rồi thử lại.' }, 503);
+      let body;
+      try { body = await request.json(); } catch { return json({ ok: false, error: 'Dữ liệu QR không hợp lệ.' }, 400); }
+      const imageBase64 = String(body.imageBase64 || '');
+      if (!/^[A-Za-z0-9+/]+=*$/.test(imageBase64) || imageBase64.length < 100 || imageBase64.length > 9 * 1024 * 1024) {
+        return json({ ok: false, error: 'Ảnh QR không hợp lệ.' }, 400);
+      }
+      const copies = Math.max(1, Math.min(20, Number(body.copies) || 1));
+      const requestId = crypto.randomUUID();
+      const socket = sockets[0];
+      this.busy = true;
+      try {
+        const result = await new Promise(resolve => {
+          const timer = setTimeout(() => {
+            this.pending.delete(requestId);
+            resolve({ ok: false, error: 'Print Agent không phản hồi. Không tự động gửi lại để tránh in trùng.' });
+          }, 45000);
+          this.pending.set(requestId, { resolve, timer });
+          try { socket.send(JSON.stringify({ type: 'print-qr', requestId, imageBase64, copies, jobName: 'QR Studio A6' })); }
+          catch (_) {
+            clearTimeout(timer); this.pending.delete(requestId);
+            resolve({ ok: false, error: 'Kết nối với Print Agent bị gián đoạn.' });
+          }
+        });
+        return json(result, result.ok ? 200 : 502);
+      } finally { this.busy = false; }
+    }
+
     if (url.pathname.endsWith('/dispatch') && request.method === 'POST') {
       if (this.busy) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
       const sockets = this.state.getWebSockets().filter(socket => (socket.deserializeAttachment() || {}).role !== 'bridge');
@@ -822,7 +878,7 @@ export class PrintBroker {
       }
       return;
     }
-    if ((data.type === 'print-result' || data.type === 'print-original-result') && data.requestId) {
+    if ((data.type === 'print-result' || data.type === 'print-original-result' || data.type === 'print-qr-result') && data.requestId) {
       const entry = this.pending.get(String(data.requestId));
       if (!entry) return;
       clearTimeout(entry.timer);
@@ -853,6 +909,7 @@ export default {
     }
     if (request.method === 'GET' && url.pathname === '/api/print/status') return printAgentStatus(env);
     if (url.pathname === '/api/print') return handlePrintRequest(request, env);
+    if (url.pathname === '/api/qr-print') return handleQrPrintRequest(request, env);
     if (url.pathname === '/api/print-original/prepare') return handleOriginalPrepareRequest(request, env);
     if (url.pathname === '/api/print-original') return handleOriginalPrintRequest(request, env);
     if (url.pathname === '/api/sapo/print-event') return handleSapoPrintEvent(request, env);
