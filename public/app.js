@@ -57,8 +57,9 @@ async function updatePrinterStatus() {
     const data = await response.json().catch(() => ({}));
     const connected = response.ok && Boolean(data.connected);
     const bridgeConnected = response.ok && Boolean(data.bridgeConnected);
+    const version = String(data.agentVersion || '');
     indicator.className = `printer-status ${connected && bridgeConnected ? 'online' : 'offline'}`;
-    indicator.innerHTML = `<span class="printer-dot"></span>${connected ? 'Máy in đã kết nối' : 'Máy in chưa kết nối'} · ${bridgeConnected ? 'Sapo Bridge đã kết nối' : 'Sapo Bridge chưa kết nối'}`;
+    indicator.innerHTML = `<span class="printer-dot"></span>${connected ? 'Máy in đã kết nối' : 'Máy in chưa kết nối'}${version ? ' · Agent v' + version : ''} · ${bridgeConnected ? 'Sapo Bridge đã kết nối' : 'Sapo Bridge chưa kết nối'}`;
   } catch (_) {
     indicator.className = 'printer-status offline';
     indicator.innerHTML = '<span class="printer-dot"></span>Không kiểm tra được kết nối máy in';
@@ -79,18 +80,30 @@ async function printQrOrder(orderKey, button) {
   button.disabled = true;
   const originalText = button.textContent;
   button.textContent = 'Đang in QR…';
-  setStatus(`Đang tạo QR cho đơn ${order.code}…`);
 
   try {
-    // Generate QR with the locally hosted QRCode.js library (no external CDN).
+    // Check that a fresh compatible Print Agent is connected before spending time rendering.
+    const statusResponse = await fetch('/api/print/status', { credentials: 'same-origin', cache: 'no-store' });
+    const printer = await statusResponse.json().catch(() => ({}));
+    if (!statusResponse.ok || !printer.connected) {
+      throw new Error('Máy tính in chưa kết nối. Hãy mở Print Agent trên máy tính cửa hàng rồi thử lại.');
+    }
+    const versionParts = String(printer.agentVersion || '').split('.').map(Number);
+    if (!printer.agentVersion || versionParts[0] < 2 || (versionParts[0] === 2 && versionParts[1] < 3)) {
+      throw new Error('Print Agent chưa hỗ trợ in QR. Cần cập nhật Agent lên phiên bản 2.3.0 trở lên rồi khởi động lại.');
+    }
+    setStatus(`Đang tạo QR đơn ${order.code}…`);
+
+    // Generate at a smaller native size, then scale to print resolution.
+    // This keeps QR rendering quick while preserving crisp module edges.
     const qrHost = document.createElement('div');
     qrHost.style.cssText = 'position:fixed;left:-10000px;top:0;width:720px;height:720px;overflow:hidden';
     document.body.appendChild(qrHost);
     try {
       new QRCode(qrHost, {
         text: String(order.code).trim(),
-        width: 720,
-        height: 720,
+        width: 256,
+        height: 256,
         colorDark: '#000000',
         colorLight: '#ffffff',
         correctLevel: QRCode.CorrectLevel.M
@@ -99,18 +112,18 @@ async function printQrOrder(orderKey, button) {
       const renderedCanvas = qrHost.querySelector('canvas');
       const renderedImage = qrHost.querySelector('img');
       const qrCanvas = document.createElement('canvas');
-      qrCanvas.width = 720;
-      qrCanvas.height = 720;
+      qrCanvas.width = 256;
+      qrCanvas.height = 256;
       const qrContext = qrCanvas.getContext('2d');
       if (renderedCanvas) {
-        qrContext.drawImage(renderedCanvas, 0, 0, 720, 720);
+        qrContext.drawImage(renderedCanvas, 0, 0, 256, 256);
       } else if (renderedImage && renderedImage.src) {
         await new Promise((resolve, reject) => {
           renderedImage.onload = resolve;
           renderedImage.onerror = reject;
           if (renderedImage.complete) resolve();
         });
-        qrContext.drawImage(renderedImage, 0, 0, 720, 720);
+        qrContext.drawImage(renderedImage, 0, 0, 256, 256);
       } else {
         throw new Error('Không tạo được hình QR từ mã đơn hàng.');
       }
