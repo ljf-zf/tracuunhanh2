@@ -48,18 +48,17 @@ Tiếp theo kiểm tra `/api/search?q=<mã-đơn-thật>`. Lỗi `Máy chủ ch�
 
 ## In bill trực tiếp
 
-- Mỗi đơn trong kết quả tra cứu có nút `In bill` và `In vận đơn Sapo`.
+- Mỗi đơn trong kết quả tra cứu có nút `In QR` (tạo QR từ mã đơn hàng) và `In vận đơn Sapo`.
 - Cloudflare Worker chuyển lệnh đồng bộ qua Durable Object WebSocket đến Windows Print Agent đang kết nối; không lưu hàng đợi và không tự in bù.
 - Windows Print Agent dùng driver/máy in mặc định của Windows hoặc tên máy in khai báo trong `print-agent/config.json`.
 - `In vận đơn Sapo` dùng Sapo Print Bridge Extension trên Edge để kích hoạt endpoint in gốc trong phiên Sapo, nhận PDF từ notification rồi chuyển tới Agent. Cần cài SumatraPDF để in PDF.
 - Cần tạo Secret `PRINT_AGENT_TOKEN`, `PRINT_WEB_PIN` và `SAPO_BRIDGE_TOKEN` trên Cloudflare trước khi deploy tính năng in. Cài extension `sapo-bridge-extension` trên Edge và SumatraPDF trên Windows để dùng nút `In vận đơn Sapo`.
 - Xem `PRINT-AGENT-HUONG-DAN.md` để cài đặt Agent, SumatraPDF và Sapo Print Bridge Extension.
 
-## inviettelpost
+## In QR theo mã đơn hàng
 
-Trang in QR tối giản tại `/qr-studio.html`:
-1. Quét QR bằng camera điện thoại.
-2. Chỉnh sửa nội dung đã quét.
-3. In một mã QR trên giấy A6 qua Windows Print Agent.
-
-Tính năng dùng chung Print Broker hiện tại, không thay thế các luồng in bill/vận đơn Sapo. Cần cấu hình Secret `PRINT_WEB_PIN` cùng `PRINT_AGENT_TOKEN`, chạy Print Agent phiên bản 2.3.0 trở lên và cài khổ giấy A6 trong driver máy in. Xem `QR-STUDIO-README.md` để biết chi tiết.
+- Trên mỗi thẻ kết quả, nút `In QR` tạo mã QR trực tiếp từ `order.code`; không cần camera, quét QR hoặc nhập lại nội dung.
+- QR được căn giữa trên trang A6 (105 × 148 mm), 203 DPI và gửi qua endpoint `/api/qr-print` đến Windows Print Agent.
+- Lần in đầu trong mỗi tab yêu cầu `PRINT_WEB_PIN`; PIN được giữ trong `sessionStorage` của tab đó.
+- Cần Print Agent phiên bản 2.3.0 trở lên và driver máy in đã cấu hình khổ giấy A6.
+- Không có trang QR độc lập; thao tác in QR nằm ngay trong kết quả Tra cứu nhanh.
