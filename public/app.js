@@ -127,11 +127,11 @@ async function printQrOrder(orderKey, button) {
       } else {
         throw new Error('Không tạo được hình QR từ mã đơn hàng.');
       }
-      // A6 portrait at 203 DPI, same format supported by the existing Print Agent.
+      // 75 x 100 mm portrait at 203 DPI.
       const page = document.createElement('canvas');
 
-      page.width = 839;
-    page.height = 1183;
+      page.width = 599;
+    page.height = 800;
     const ctx = page.getContext('2d');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, page.width, page.height);
