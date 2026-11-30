@@ -196,3 +196,77 @@ test('Print Broker yêu cầu Bridge kích hoạt Sapo rồi chuyển PDF gốc 
     assert.equal(result.printerName, 'Xprinter');
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test('QR print API requires the configured PIN', async () => {
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(100)]);
+  const response = await worker.fetch(request('/api/qr-print', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-print-pin': 'wrong' },
+    body: JSON.stringify({ imageBase64: png.toString('base64'), copies: 1 })
+  }), { PRINT_WEB_PIN: 'correct-pin' });
+  assert.equal(response.status, 401);
+});
+
+test('QR print API validates PNG signature and forwards a single copy', async () => {
+  let forwarded = null;
+  const fakeNamespace = {
+    idFromName: () => 'printer',
+    get: () => ({ fetch: async (_url, init) => {
+      forwarded = JSON.parse(init.body);
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }})
+  };
+  const validPng = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(100)]);
+  const response = await worker.fetch(request('/api/qr-print', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-print-pin': 'correct-pin' },
+    body: JSON.stringify({ imageBase64: validPng.toString('base64'), copies: 1 })
+  }), { PRINT_WEB_PIN: 'correct-pin', PRINT_BROKER: fakeNamespace });
+  assert.equal(response.status, 200);
+  assert.equal(forwarded.copies, 1);
+  assert.equal(forwarded.imageBase64, validPng.toString('base64'));
+});
+
+test('QR print API rejects non-PNG image data', async () => {
+  const invalidImage = Buffer.concat([Buffer.from('NOTPNG!!'), Buffer.alloc(100)]).toString('base64');
+  const response = await worker.fetch(request('/api/qr-print', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-print-pin': 'correct-pin' },
+    body: JSON.stringify({ imageBase64: invalidImage, copies: 1 })
+  }), { PRINT_WEB_PIN: 'correct-pin' });
+  assert.equal(response.status, 400);
+});
+
+test('Print Broker dispatches a QR job and waits for the Agent result', async () => {
+  let broker;
+  const socket = {
+    send(raw) {
+      const message = JSON.parse(raw);
+      if (message.type === 'print-qr') {
+        setTimeout(() => broker.webSocketMessage(socket, JSON.stringify({
+          type: 'print-qr-result', requestId: message.requestId, ok: true,
+          message: 'QR A6 đã gửi tới máy in', printerName: 'Xprinter'
+        })), 5);
+      }
+    },
+    deserializeAttachment: () => ({ role: 'agent', lastSeen: Date.now() }),
+    serializeAttachment: () => {},
+    close() {}
+  };
+  broker = new PrintBroker({ getWebSockets: () => [socket] }, {});
+  const response = await broker.fetch(request('/dispatch-qr', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      imageBase64: Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(100)]).toString('base64'),
+      copies: 1
+    })
+  }));
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.ok, true);
+  assert.equal(result.printerName, 'Xprinter');
+});
