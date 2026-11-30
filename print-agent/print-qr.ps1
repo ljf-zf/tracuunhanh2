@@ -8,8 +8,7 @@ try{
  $settings=New-Object System.Drawing.Printing.PrinterSettings
  if([string]$payload.printerName){$settings.PrinterName=[string]$payload.printerName}
  if(-not $settings.IsValid){throw "Windows printer not found: '$($settings.PrinterName)'."}
- $paper=$settings.PaperSizes|Where-Object { $_.PaperName -match '^A6($| )' -or (($_.Width -ge 410 -and $_.Width -le 416) -and ($_.Height -ge 580 -and $_.Height -le 586)) }|Select-Object -First 1
- if(-not $paper){throw 'Driver không có khổ A6. Hãy bật/khai báo khổ giấy A6 trong Printing Preferences của máy in.'}
+ $paper=New-Object System.Drawing.Printing.PaperSize('QR 75 x 100 mm',295,394)
  $settings.DefaultPageSettings.PaperSize=$paper
  $settings.DefaultPageSettings.Landscape=$false
  $settings.DefaultPageSettings.Margins=New-Object System.Drawing.Printing.Margins(0,0,0,0)
@@ -19,7 +18,7 @@ try{
  $copies=[Math]::Max(1,[Math]::Min(20,[int]$payload.copies))
  $image=New-Object System.Drawing.Bitmap($imagePath);$image.SetResolution(203,203)
  $doc=New-Object System.Drawing.Printing.PrintDocument
- $doc.PrinterSettings=$settings;$doc.DocumentName='QR Studio A6';$doc.PrintController=New-Object System.Drawing.Printing.StandardPrintController
+ $doc.PrinterSettings=$settings;$doc.DocumentName='QR Studio 75x100mm';$doc.PrintController=New-Object System.Drawing.Printing.StandardPrintController
  $script:remaining=$copies;$script:img=$image
  $doc.add_PrintPage({param($sender,$e)
   $e.Graphics.PageUnit=[System.Drawing.GraphicsUnit]::Display
@@ -28,5 +27,5 @@ try{
   $e.HasMorePages=($script:remaining -gt 0)
  })
  $doc.Print();$image.Dispose();$doc.Dispose()
- Result $true ("Windows Print Spooler đã tiếp nhận {0} bản A6." -f $copies) $settings.PrinterName
+ Result $true ("Windows Print Spooler đã tiếp nhận {0} bản QR khổ 75 x 100 mm." -f $copies) $settings.PrinterName
 }catch{Result $false '' '' $_.Exception.Message;exit 1}
