@@ -21,10 +21,10 @@ jobs:
       - name: Validate main Worker bundle
         run: npm run check
       - name: Package Windows Print Agent
-        run: zip -r inviettelpost-print-agent.zip print-agent -x "print-agent/config.json" "print-agent/node_modules/*"
+        run: zip -r sapo-print-agent.zip print-agent -x "print-agent/config.json" "print-agent/node_modules/*"
       - name: Upload Print Agent package
         uses: actions/upload-artifact@v4
         with:
-          name: inviettelpost-print-agent-2.3.0
-          path: inviettelpost-print-agent.zip
+          name: sapo-print-agent-2.3.0
+          path: sapo-print-agent.zip
           if-no-files-found: error
