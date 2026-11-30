@@ -140,25 +140,17 @@ async function printQrOrder(orderKey, button) {
     ctx.drawImage(qrCanvas, (page.width - side) / 2, (page.height - side) / 2, side, side);
       const imageBase64 = page.toDataURL('image/png').split(',')[1];
 
-      let pin = localStorage.getItem('qr_print_pin') || '';
-      if (!pin) {
-        pin = prompt('Nhập mã PIN in:') || '';
-        if (!pin) throw new Error('Đã hủy lệnh in.');
-      }
-
       const response = await fetch('/api/qr-print', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'content-type': 'application/json', 'x-print-pin': pin },
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ imageBase64, copies: 1, jobName: `QR-${order.code}` })
       });
       const data = await response.json().catch(() => ({}));
       if (response.status === 401) {
-        localStorage.removeItem('qr_print_pin');
-        throw new Error('PIN không đúng.');
+        throw new Error(data.error || 'Không thể gửi lệnh in QR.');
       }
       if (!response.ok || !data.ok) throw new Error(data.error || data.message || 'Không gửi được lệnh in QR.');
-      localStorage.setItem('qr_print_pin', pin);
       setStatus(`Đã gửi QR đơn ${order.code} đến ${data.printerName || 'máy in'}.`, 'success');
       button.textContent = 'Đã gửi QR';
     } finally {
