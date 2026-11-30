@@ -82,17 +82,42 @@ async function printQrOrder(orderKey, button) {
   setStatus(`Đang tạo QR cho đơn ${order.code}…`);
 
   try {
-    const qrCanvas = document.createElement('canvas');
-    await QRCode.toCanvas(qrCanvas, String(order.code).trim(), {
-      width: 720,
-      margin: 3,
-      errorCorrectionLevel: 'M',
-      color: { dark: '#000000', light: '#ffffff' }
-    });
+    // Generate QR with the locally hosted QRCode.js library (no external CDN).
+    const qrHost = document.createElement('div');
+    qrHost.style.cssText = 'position:fixed;left:-10000px;top:0;width:720px;height:720px;overflow:hidden';
+    document.body.appendChild(qrHost);
+    try {
+      new QRCode(qrHost, {
+        text: String(order.code).trim(),
+        width: 720,
+        height: 720,
+        colorDark: '#000000',
+        colorLight: '#ffffff',
+        correctLevel: QRCode.CorrectLevel.M
+      });
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const renderedCanvas = qrHost.querySelector('canvas');
+      const renderedImage = qrHost.querySelector('img');
+      const qrCanvas = document.createElement('canvas');
+      qrCanvas.width = 720;
+      qrCanvas.height = 720;
+      const qrContext = qrCanvas.getContext('2d');
+      if (renderedCanvas) {
+        qrContext.drawImage(renderedCanvas, 0, 0, 720, 720);
+      } else if (renderedImage && renderedImage.src) {
+        await new Promise((resolve, reject) => {
+          renderedImage.onload = resolve;
+          renderedImage.onerror = reject;
+          if (renderedImage.complete) resolve();
+        });
+        qrContext.drawImage(renderedImage, 0, 0, 720, 720);
+      } else {
+        throw new Error('Không tạo được hình QR từ mã đơn hàng.');
+      }
+      // A6 portrait at 203 DPI, same format supported by the existing Print Agent.
+      const page = document.createElement('canvas');
 
-    // A6 portrait at 203 DPI, same format supported by the existing Print Agent.
-    const page = document.createElement('canvas');
-    page.width = 839;
+      page.width = 839;
     page.height = 1183;
     const ctx = page.getContext('2d');
     ctx.fillStyle = '#ffffff';
@@ -100,29 +125,32 @@ async function printQrOrder(orderKey, button) {
     const side = 700;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(qrCanvas, (page.width - side) / 2, (page.height - side) / 2, side, side);
-    const imageBase64 = page.toDataURL('image/png').split(',')[1];
+      const imageBase64 = page.toDataURL('image/png').split(',')[1];
 
-    let pin = sessionStorage.getItem('qr_print_pin') || '';
-    if (!pin) {
-      pin = prompt('Nhập mã PIN in:') || '';
-      if (!pin) throw new Error('Đã hủy lệnh in.');
-    }
+      let pin = sessionStorage.getItem('qr_print_pin') || '';
+      if (!pin) {
+        pin = prompt('Nhập mã PIN in:') || '';
+        if (!pin) throw new Error('Đã hủy lệnh in.');
+      }
 
-    const response = await fetch('/api/qr-print', {
+      const response = await fetch('/api/qr-print', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json', 'x-print-pin': pin },
       body: JSON.stringify({ imageBase64, copies: 1, jobName: `QR-${order.code}` })
-    });
-    const data = await response.json().catch(() => ({}));
-    if (response.status === 401) {
-      sessionStorage.removeItem('qr_print_pin');
-      throw new Error('PIN không đúng.');
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        sessionStorage.removeItem('qr_print_pin');
+        throw new Error('PIN không đúng.');
+      }
+      if (!response.ok || !data.ok) throw new Error(data.error || data.message || 'Không gửi được lệnh in QR.');
+      sessionStorage.setItem('qr_print_pin', pin);
+      setStatus(`Đã gửi QR đơn ${order.code} đến ${data.printerName || 'máy in'}.`, 'success');
+      button.textContent = 'Đã gửi QR';
+    } finally {
+      qrHost.remove();
     }
-    if (!response.ok || !data.ok) throw new Error(data.error || data.message || 'Không gửi được lệnh in QR.');
-    sessionStorage.setItem('qr_print_pin', pin);
-    setStatus(`Đã gửi QR đơn ${order.code} đến ${data.printerName || 'máy in'}.`, 'success');
-    button.textContent = 'Đã gửi QR';
   } catch (error) {
     setStatus(error.message || 'Không in được QR.', 'error');
     button.textContent = originalText;
