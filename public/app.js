@@ -42,7 +42,7 @@ function renderOrders(data) {
       ${order.trackingCode ? `<div class="tracking-code">Mã vận đơn: ${escapeHtml(order.trackingCode)}</div>` : ''}
       ${order.address ? `<div class="order-address">${escapeHtml(order.address)}</div>` : ''}
       ${items}
-      <div class="order-actions"><button type="button" class="print-button" data-print-order="${escapeHtml(key)}">▣ In bill</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">▤ In vận đơn Sapo</button></div>
+      <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">▦ In QR</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">▤ In vận đơn Sapo</button></div>
     </article>`;
   }).join('');
   // Bắt đầu lấy trước PDF của toàn bộ đơn ngay khi kết quả vừa render.
@@ -65,32 +65,71 @@ async function updatePrinterStatus() {
   }
 }
 
-async function printOrder(orderKey, button) {
+async function printQrOrder(orderKey, button) {
   const order = currentOrders.get(String(orderKey));
-  if (!order) { setStatus('Không tìm thấy dữ liệu đơn để in. Hãy tra cứu lại.', 'error'); return; }
+  if (!order || !String(order.code || '').trim()) {
+    setStatus('Không tìm thấy mã đơn hàng để tạo QR. Hãy tra cứu lại.', 'error');
+    return;
+  }
+  if (!window.QRCode) {
+    setStatus('Không tải được thư viện tạo QR. Hãy tải lại trang.', 'error');
+    return;
+  }
+
   button.disabled = true;
   const originalText = button.textContent;
-  button.textContent = 'Đang gửi lệnh…';
-  setStatus(`Đang gửi bill ${order.code} đến máy in…`);
+  button.textContent = 'Đang in QR…';
+  setStatus(`Đang tạo QR cho đơn ${order.code}…`);
+
   try {
-    const response = await fetch('/api/print', {
+    const qrCanvas = document.createElement('canvas');
+    await QRCode.toCanvas(qrCanvas, String(order.code).trim(), {
+      width: 720,
+      margin: 3,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#000000', light: '#ffffff' }
+    });
+
+    // A6 portrait at 203 DPI, same format supported by the existing Print Agent.
+    const page = document.createElement('canvas');
+    page.width = 839;
+    page.height = 1183;
+    const ctx = page.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, page.width, page.height);
+    const side = 700;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(qrCanvas, (page.width - side) / 2, (page.height - side) / 2, side, side);
+    const imageBase64 = page.toDataURL('image/png').split(',')[1];
+
+    let pin = sessionStorage.getItem('qr_print_pin') || '';
+    if (!pin) {
+      pin = prompt('Nhập mã PIN in:') || '';
+      if (!pin) throw new Error('Đã hủy lệnh in.');
+    }
+
+    const response = await fetch('/api/qr-print', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ order })
+      headers: { 'content-type': 'application/json', 'x-print-pin': pin },
+      body: JSON.stringify({ imageBase64, copies: 1, jobName: `QR-${order.code}` })
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.ok) throw new Error(data.error || data.message || `Không in được (${response.status}).`);
-    setStatus(`Đã gửi lệnh in ${order.code} đến ${data.printerName || 'máy in'}. ${data.message || ''}`, 'success');
-    button.textContent = 'Đã gửi in';
+    if (response.status === 401) {
+      sessionStorage.removeItem('qr_print_pin');
+      throw new Error('PIN không đúng.');
+    }
+    if (!response.ok || !data.ok) throw new Error(data.error || data.message || 'Không gửi được lệnh in QR.');
+    sessionStorage.setItem('qr_print_pin', pin);
+    setStatus(`Đã gửi QR đơn ${order.code} đến ${data.printerName || 'máy in'}.`, 'success');
+    button.textContent = 'Đã gửi QR';
   } catch (error) {
-    setStatus(error.message, 'error');
+    setStatus(error.message || 'Không in được QR.', 'error');
     button.textContent = originalText;
     button.disabled = false;
     updatePrinterStatus();
   }
 }
-
 
 const originalPreparePromises = new Map();
 const originalPrepareQueue = [];
@@ -217,7 +256,7 @@ $('results').addEventListener('pointerdown', event => {
 $('results').addEventListener('click', event => {
   const originalButton = event.target.closest('[data-print-original]');
   if (originalButton) { printOriginalOrder(originalButton.dataset.printOriginal, originalButton); return; }
-  const button = event.target.closest('[data-print-order]');
-  if (button) printOrder(button.dataset.printOrder, button);
+  const qrButton = event.target.closest('[data-print-qr]');
+  if (qrButton) printQrOrder(qrButton.dataset.printQr, qrButton);
 });
 (function init() { searchPanel.classList.remove('hidden'); setStatus('Sẵn sàng tra cứu đơn hàng.'); updatePrinterStatus(); setInterval(updatePrinterStatus, 30000); })();
