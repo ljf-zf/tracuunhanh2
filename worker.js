@@ -557,7 +557,7 @@ async function handleQrPrintRequest(request, env) {
   return env.PRINT_BROKER.get(id).fetch('https://print-broker/dispatch-qr', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ imageBase64, copies, jobName: 'QR Studio A6' })
+    body: JSON.stringify({ imageBase64, copies, jobName: 'QR đơn hàng A6' })
   });
 }
 
@@ -774,7 +774,7 @@ export class PrintBroker {
             resolve({ ok: false, error: 'Print Agent không phản hồi. Không tự động gửi lại để tránh in trùng.' });
           }, 45000);
           this.pending.set(requestId, { resolve, timer });
-          try { socket.send(JSON.stringify({ type: 'print-qr', requestId, imageBase64, copies, jobName: 'QR Studio A6' })); }
+          try { socket.send(JSON.stringify({ type: 'print-qr', requestId, imageBase64, copies, jobName: 'QR đơn hàng A6' })); }
           catch (_) {
             clearTimeout(timer); this.pending.delete(requestId);
             resolve({ ok: false, error: 'Kết nối với Print Agent bị gián đoạn.' });
