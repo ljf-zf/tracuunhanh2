@@ -18,8 +18,10 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Run tests
         run: npm test
-      - name: Validate Worker bundle
+      - name: Validate main Worker bundle
         run: npm run check
+      - name: Validate standalone inviettelpost Worker
+        run: npx wrangler deploy --dry-run --config wrangler.inviettelpost.jsonc
       - name: Package Windows Print Agent
         run: zip -r inviettelpost-print-agent.zip print-agent -x "print-agent/config.json" "print-agent/node_modules/*"
       - name: Upload Print Agent package
