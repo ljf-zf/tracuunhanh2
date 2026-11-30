@@ -641,7 +641,18 @@ export class PrintBroker {
       const agents = sockets.filter(socket => (socket.deserializeAttachment() || {}).role !== 'bridge');
       const bridges = sockets.filter(socket => (socket.deserializeAttachment() || {}).role === 'bridge');
       const latest = agents.length ? (agents[0].deserializeAttachment() || {}) : {};
-      return json({ ok: true, connected: agents.length > 0, agents: agents.length, bridgeConnected: bridges.length > 0, lastSeen: latest.lastSeen || null, busy: this.busy });
+      const lastSeen = Number(latest.lastSeen || 0);
+      const agentFresh = agents.length > 0 && lastSeen > 0 && Date.now() - lastSeen < 90000;
+      return json({
+        ok: true,
+        connected: agentFresh,
+        agents: agentFresh ? agents.length : 0,
+        bridgeConnected: bridges.length > 0,
+        lastSeen: lastSeen || null,
+        agentVersion: String(latest.agentVersion || ''),
+        agentFresh,
+        busy: this.busy
+      });
     }
 
     if (url.pathname.endsWith('/event') && request.method === 'POST') {
@@ -772,7 +783,7 @@ export class PrintBroker {
           const timer = setTimeout(() => {
             this.pending.delete(requestId);
             resolve({ ok: false, error: 'Print Agent không phản hồi. Không tự động gửi lại để tránh in trùng.' });
-          }, 45000);
+          }, 25000);
           this.pending.set(requestId, { resolve, timer });
           try { socket.send(JSON.stringify({ type: 'print-qr', requestId, imageBase64, copies, jobName: 'QR đơn hàng A6' })); }
           catch (_) {
