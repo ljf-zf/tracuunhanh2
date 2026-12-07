@@ -1,12 +1,12 @@
 const cache = new Map();
 const orderPageCache = new Map();
-const ORDER_PAGE_CACHE_MS = 45000;
+const ORDER_PAGE_CACHE_MS = 60000;
 const SEARCH_PAGE_CONCURRENCY = 3;
 const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.0.0';
+const WORKER_VERSION = '2.1.0';
 const AUTH_KV_KEY = 'sapo-auth-current';
 const AUTH_KV_TTL_SECONDS = 60 * 60 * 24 * 60;
 
@@ -251,23 +251,26 @@ function mapOrder(o) {
     address: getAddress(o),
     ...getPrintFields(o),
     items: getItems(o),
-    status: String(o.channel_order_status || o.status_name || o.status || o.fulfillment_status || ''),
-    statusLabel: statusLabel(o.channel_order_status || o.status_name || o.status || o.fulfillment_status || ''),
-    statusKey: statusKey(o.channel_order_status || o.status_name || o.status || o.fulfillment_status || '')
+    status: firstText(o.channel_order_status, o.channel_order_status_name, o.channelOrderStatus, o.status_name, o.statusName, o.status, o.fulfillment_status, o.fulfillmentStatus, o.shipping_status_name, o.shipping_status),
+    statusLabel: statusLabel(firstText(o.channel_order_status, o.channel_order_status_name, o.channelOrderStatus, o.status_name, o.statusName, o.status, o.fulfillment_status, o.fulfillmentStatus, o.shipping_status_name, o.shipping_status)),
+    statusKey: statusKey(firstText(o.channel_order_status, o.channel_order_status_name, o.channelOrderStatus, o.status_name, o.statusName, o.status, o.fulfillment_status, o.fulfillmentStatus, o.shipping_status_name, o.shipping_status))
   };
 }
 
 
 function statusKey(value) {
   const s = normalizeSearch(value);
-  if (/cancel|cancelled|canceled|huy|void|closed/.test(s)) return 'cancelled';
+  if (/in cancel|cancel request|cho huy|dang cho huy/.test(s)) return 'cancelling';
+  if (/cancel|cancelled|canceled|huy|void/.test(s)) return 'cancelled';
+  if (/to confirm receive|confirm receive|cho xac nhan da nhan|awaiting receipt/.test(s)) return 'awaiting_receipt';
   if (/delivered|completed|done|giao thanh cong|da giao|received/.test(s)) return 'delivered';
   if (/shipping|in transit|transit|delivering|dang giao|dang van chuyen|picked up|out for delivery|shipped/.test(s)) return 'shipping';
   if (/ready to ship|retry ship|processed|processing|confirmed|packed|cho lay hang|da xu ly|dang xu ly|xac nhan|cho xac nhan/.test(s)) return 'processing';
   if (/pending|waiting|new|unconfirmed|cho xac nhan|moi tao/.test(s)) return 'pending';
-  if (/return|returned|hoan hang|tra hang/.test(s)) return 'returned';
+  if (/to return|return|returned|hoan hang|tra hang/.test(s)) return 'returned';
   if (/failed|delivery fail|giao that bai|khong giao duoc/.test(s)) return 'failed';
   if (/refund|refunded|hoan tien/.test(s)) return 'refunded';
+  if (/unpaid|chua thanh toan/.test(s)) return 'unpaid';
   return 'other';
 }
 function statusLabel(value) {
@@ -290,11 +293,15 @@ function statusLabel(value) {
     out_for_delivery: 'Đang giao hàng',
     delivered: 'Đã giao',
     completed: 'Đã hoàn thành',
+    to_confirm_receive: 'Chờ xác nhận đã nhận hàng',
+    in_cancel: 'Đang chờ hủy',
+    to_return: 'Yêu cầu trả hàng',
+    return: 'Đang hoàn hàng',
+    returned: 'Đã hoàn hàng',
     cancelled: 'Đã hủy',
     canceled: 'Đã hủy',
     void: 'Đã hủy',
-    returned: 'Đã hoàn hàng',
-    return: 'Đang hoàn hàng',
+    unpaid: 'Chưa thanh toán',
     delivery_failed: 'Giao hàng thất bại',
     failed_delivery: 'Giao hàng thất bại',
     refunded: 'Đã hoàn tiền',
@@ -303,20 +310,33 @@ function statusLabel(value) {
   if (exact[token]) return exact[token];
   const key = statusKey(raw);
   const labels = {
+    cancelling: 'Đang chờ hủy',
     cancelled: 'Đã hủy',
+    awaiting_receipt: 'Chờ xác nhận đã nhận hàng',
     delivered: 'Đã giao',
     shipping: 'Đang giao',
     processing: 'Đang xử lý',
     pending: 'Chờ xác nhận',
     returned: 'Đã hoàn hàng',
     failed: 'Giao hàng thất bại',
-    refunded: 'Đã hoàn tiền'
+    refunded: 'Đã hoàn tiền',
+    unpaid: 'Chưa thanh toán'
   };
   if (labels[key]) return labels[key];
   return raw.replace(/_/g, ' ').replace(/\\b[a-z]/g, letter => letter.toUpperCase());
 }
 
-async function fetchOrdersPage(config, env, page, scope = 'hot') {
+async function waitUnlessAborted(ms, signal) {
+  if (signal?.aborted) throw new DOMException('Search request aborted', 'AbortError');
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(done, ms);
+    function done() { cleanup(); resolve(); }
+    function aborted() { clearTimeout(timer); cleanup(); reject(new DOMException('Search request aborted', 'AbortError')); }
+    function cleanup() { signal?.removeEventListener('abort', aborted); }
+    signal?.addEventListener('abort', aborted, { once: true });
+  });
+}
+async function fetchOrdersPage(config, env, page, scope = 'hot', requestSignal = null) {
   const url = new URL('/v2/orders', config.origin);
   const params = {
     channelType: config.query?.channelType || env.SAPO_CHANNEL_TYPE,
@@ -332,32 +352,43 @@ async function fetchOrdersPage(config, env, page, scope = 'hot') {
   let response;
   let lastStatus = 0;
   for (let attempt = 0; attempt < SAPO_RETRY_ATTEMPTS; attempt++) {
+    if (requestSignal?.aborted) throw new DOMException('Search request aborted', 'AbortError');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 18000);
+    const forwardAbort = () => controller.abort();
+    requestSignal?.addEventListener('abort', forwardAbort, { once: true });
     try {
-      response = await fetch(url, { headers: config.headers, signal: AbortSignal.timeout(20000) });
+      response = await fetch(url, { headers: config.headers, signal: controller.signal });
     } catch (error) {
-      if (error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-        if (attempt + 1 < SAPO_RETRY_ATTEMPTS) { await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1))); continue; }
-        throw new Error('Sapo phản hồi quá chậm sau 3 lần thử. Hãy thử lại.');
+      if (requestSignal?.aborted) throw new DOMException('Search request aborted', 'AbortError');
+      const timedOut = controller.signal.aborted || error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      if (timedOut && attempt + 1 < SAPO_RETRY_ATTEMPTS) {
+        await waitUnlessAborted(200 * (attempt + 1), requestSignal);
+        continue;
       }
+      if (timedOut) throw new Error('Sapo phản hồi quá chậm sau 3 lần thử. Hãy thử lại.');
       throw new Error('Không kết nối được Sapo API. Kiểm tra mạng hoặc cấu hình xác thực.');
+    } finally {
+      clearTimeout(timeout);
+      requestSignal?.removeEventListener('abort', forwardAbort);
     }
     lastStatus = response.status;
     if (response.ok) break;
     if (response.status === 401 || response.status === 403) {
-      throw new Error('Phiên Sapo hết hạn hoặc bị từ chối (401/403). Mở Sapo trên Edge, tải lại danh sách đơn để đồng bộ token mới.');
+      throw new Error('Phiên Sapo hết hạn hoặc bị từ chối (401/403). Hãy mở Sapo trên Edge để extension tự đồng bộ token mới, rồi thử lại.');
     }
     const retryable = response.status === 429 || [500, 502, 503, 504].includes(response.status);
     if (!retryable || attempt + 1 >= SAPO_RETRY_ATTEMPTS) {
       const detail = response.status === 429 ? 'Sapo đang giới hạn yêu cầu (429). Hãy chờ một chút rồi thử lại.' :
-        response.status === 503 ? 'Sapo đang tạm quá tải hoặc bảo trì (503). Hệ thống đã thử lại 3 lần nhưng chưa thành công.' :
+        response.status === 503 ? 'Sapo đang tạm quá tải (503). Hệ thống đã thử lại 3 lần nhưng chưa thành công.' :
         `Sapo API tạm thời gặp lỗi HTTP ${response.status}.`;
       throw new Error(detail);
     }
     const retryAfter = Number(response.headers.get('retry-after'));
     const delay = Number.isFinite(retryAfter) && retryAfter > 0
-      ? Math.min(3000, retryAfter * 1000)
-      : 300 * (2 ** attempt);
-    await new Promise(resolve => setTimeout(resolve, delay));
+      ? Math.min(2500, retryAfter * 1000)
+      : 250 * (2 ** attempt);
+    await waitUnlessAborted(delay, requestSignal);
   }
   if (!response || !response.ok) throw new Error(`Sapo API tạm thời không khả dụng (${lastStatus || 'network'}).`);
   const body = await response.text();
@@ -369,14 +400,13 @@ async function fetchOrdersPage(config, env, page, scope = 'hot') {
   const total = Number(rawTotal) || 0;
   return { orders, total };
 }
-
-async function fetchCachedOrdersPage(config, env, page, scope) {
+async function fetchCachedOrdersPage(config, env, page, scope, requestSignal = null) {
   const connectionKey = String(config.query?.connectionIds || env.SAPO_CONNECTION_IDS || '');
   const key = `${scope}:${connectionKey}:${page}`;
   const now = Date.now();
   const cached = orderPageCache.get(key);
   if (cached && cached.expires > now) return cached.value;
-  const value = await fetchOrdersPage(config, env, page, scope).then(value => {
+  const value = await fetchOrdersPage(config, env, page, scope, requestSignal).then(value => {
     orderPageCache.set(key, { expires: Date.now() + ORDER_PAGE_CACHE_MS, value });
     if (orderPageCache.size > 120) {
       for (const [cacheKey, entry] of orderPageCache) {
@@ -497,79 +527,110 @@ async function syncSapoAuth(request, env) {
   });
 }
 
+function orderMatchesQuery(order, normalizedQuery) {
+  const codes = [order.code, order.trackingCode].filter(Boolean);
+  const codeMatch = codes.some(value => normalizeSearch(value).includes(normalizedQuery));
+  const addressMatch = order.address && normalizeSearch(order.address).includes(normalizedQuery);
+  return { matched: Boolean(codeMatch || addressMatch), matchedBy: codeMatch ? 'code' : 'address' };
+}
+function orderHasExactCode(rawOrder, normalizedQuery) {
+  return orderCodeCandidates(rawOrder).some(value => normalizeSearch(value) === normalizedQuery);
+}
 async function searchOrders(request, env) {
+  const startedAt = Date.now();
   const url = new URL(request.url);
   const query = String(url.searchParams.get('q') || url.searchParams.get('last4') || '').normalize('NFC').trim();
   const normalizedQuery = normalizeSearch(query);
-  if (normalizedQuery.length < 2) return json({ error: 'Nhập ít nhất 2 ký tự của mã đơn, mã vận đơn hoặc địa chỉ giao hàng.' }, 400);
-  if (query.length > 100) return json({ error: 'Từ khóa quá dài.' }, 400);
+  if (normalizedQuery.length < 2) return json({ error: 'Nhập ít nhất 2 ký tự của mã đơn, mã vận đơn hoặc địa chỉ giao hàng.', code: 'QUERY_TOO_SHORT' }, 400);
+  if (query.length > 100) return json({ error: 'Từ khóa quá dài.', code: 'QUERY_TOO_LONG' }, 400);
   const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'hot';
+  const maxPages = Math.max(1, Math.min(MAX_PAGES_HARD_LIMIT, Number(env.MAX_PAGES || MAX_PAGES_DEFAULT)));
+  const startPage = Math.max(1, Math.min(maxPages, Number(url.searchParams.get('startPage') || 1)));
+  const batchSize = Math.max(1, Math.min(SEARCH_PAGE_CONCURRENCY, Number(url.searchParams.get('batchSize') || SEARCH_PAGE_CONCURRENCY)));
+  const exactIdentifier = /^[a-z0-9]{8,}$/.test(normalizedQuery.replace(/\s/g, ''));
   const cacheKey = `${scope}:${normalizedQuery}`;
   const now = Date.now();
-  const cached = cache.get(cacheKey);
-  if (cached && cached.expires > now) return json({ ...cached.data, cached: true });
+  if (startPage === 1) {
+    const cached = cache.get(cacheKey);
+    if (cached && cached.expires > now) return json({ ...cached.data, cached: true, elapsedMs: Date.now() - startedAt, hasMore: false, nextPage: null, complete: true });
+  }
 
   try {
     let config;
     try { config = await getSapoConfig(env); }
     catch (authError) {
-      return json({ error: authError?.message || 'Chưa có token Sapo hợp lệ.', hint: '/api/health/config' }, 503);
+      return json({
+        error: authError?.message || 'Chưa có token Sapo hợp lệ.',
+        code: 'SAPO_AUTH_REQUIRED',
+        hint: '/api/health/config'
+      }, 503);
     }
-    const maxPages = Math.max(1, Math.min(MAX_PAGES_HARD_LIMIT, Number(env.MAX_PAGES || MAX_PAGES_DEFAULT)));
-    const first = await fetchCachedOrdersPage(config, env, 1, scope);
+    const first = await fetchCachedOrdersPage(config, env, startPage, scope, request.signal);
     const all = [...first.orders];
-    let reachedEnd = first.orders.length === 0 || (first.total > 0 && all.length >= first.total) || first.orders.length < 100;
+    const pageResults = [{ page: startPage, result: first }];
+    let reachedEnd = first.orders.length === 0 || first.orders.length < 100 || (first.total > 0 && startPage * 100 >= first.total);
     const targetPages = first.total > 0 ? Math.min(maxPages, Math.ceil(first.total / 100)) : maxPages;
+    let exactFound = exactIdentifier && first.orders.some(order => orderHasExactCode(order, normalizedQuery));
 
-    // Fan out bounded page requests instead of waiting for multiple serial batches.
-    // Page cache is shared across different keywords, so changing the search term
-    // reuses the same recent Sapo pages for 30 seconds.
-    for (let startPage = 2; !reachedEnd && startPage <= targetPages; startPage += SEARCH_PAGE_CONCURRENCY) {
-      const pageNumbers = Array.from(
-        { length: Math.min(SEARCH_PAGE_CONCURRENCY, targetPages - startPage + 1) },
-        (_, index) => startPage + index
-      );
-      const batch = await Promise.all(pageNumbers.map(page => fetchCachedOrdersPage(config, env, page, scope)));
-      for (let index = 0; index < batch.length; index++) {
-        const result = batch[index];
-        if (!result.orders.length) { reachedEnd = true; break; }
-        all.push(...result.orders);
-        if (first.total > 0 && all.length >= first.total) { reachedEnd = true; break; }
-        if (first.total === 0 && result.orders.length < 100) { reachedEnd = true; break; }
+    if (!reachedEnd && !exactFound) {
+      const fromPage = startPage + 1;
+      const toPage = Math.min(targetPages, startPage + batchSize - 1);
+      if (fromPage <= toPage) {
+        const pageNumbers = Array.from({ length: toPage - fromPage + 1 }, (_, i) => fromPage + i);
+        const batch = await Promise.all(pageNumbers.map(page => fetchCachedOrdersPage(config, env, page, scope, request.signal)));
+        for (let i = 0; i < batch.length; i++) {
+          const result = batch[i];
+          const page = pageNumbers[i];
+          pageResults.push({ page, result });
+          if (result.orders.length) all.push(...result.orders);
+          if (result.orders.length < 100 || (first.total > 0 && page * 100 >= first.total)) reachedEnd = true;
+          if (exactIdentifier && result.orders.some(order => orderHasExactCode(order, normalizedQuery))) exactFound = true;
+          if (reachedEnd || exactFound) break;
+        }
       }
     }
     const mapped = all.map(mapOrder);
-    const matches = mapped.filter(order => {
-      const codeMatch = [order.code, order.trackingCode].filter(Boolean).some(value => normalizeSearch(value).includes(normalizedQuery));
-      const addressMatch = order.address && normalizeSearch(order.address).includes(normalizedQuery);
-      return codeMatch || addressMatch;
-    }).map(order => {
-      const codeMatch = [order.code, order.trackingCode].filter(Boolean).some(value => normalizeSearch(value).includes(normalizedQuery));
-      return { ...order, matchedBy: codeMatch ? 'code' : 'address' };
-    }).sort((a, b) => b.createdTs - a.createdTs);
-    const partial = !reachedEnd && (all.length >= maxPages * 100 || (first.total > 0 && all.length < first.total));
+    const matches = mapped.map(order => ({ order, match: orderMatchesQuery(order, normalizedQuery) }))
+      .filter(item => item.match.matched)
+      .map(item => ({ ...item.order, matchedBy: item.match.matchedBy }))
+      .sort((a, b) => b.createdTs - a.createdTs);
+
+    // A full, unique order/tracking code match is definitive; do not crawl older pages.
+    const definitiveExact = exactIdentifier && exactFound;
+    const lastScannedPage = pageResults.at(-1)?.page || startPage;
+    const hitLimit = !reachedEnd && !definitiveExact && lastScannedPage >= maxPages;
+    const nextPage = !reachedEnd && !definitiveExact && lastScannedPage < maxPages ? lastScannedPage + 1 : null;
     const data = {
       query,
       scope,
       count: matches.length,
       orders: matches,
       scanned: all.length,
-      partial,
-      checkedAt: new Date().toISOString()
+      scannedPages: pageResults.length,
+      partial: hitLimit,
+      complete: !nextPage,
+      hasMore: Boolean(nextPage),
+      nextPage,
+      totalOrders: first.total || null,
+      checkedAt: new Date().toISOString(),
+      elapsedMs: Date.now() - startedAt
     };
     const cacheSeconds = Math.max(0, Number(env.CACHE_SECONDS ?? CACHE_SECONDS_DEFAULT));
-    if (cacheSeconds > 0) cache.set(cacheKey, { expires: now + cacheSeconds * 1000, data });
-    // Bound isolate-local cache growth.
+    if (!nextPage && cacheSeconds > 0) cache.set(cacheKey, { expires: now + cacheSeconds * 1000, data });
     if (cache.size > 150) {
       for (const [key, value] of cache) if (value.expires <= now) cache.delete(key);
       while (cache.size > 150) cache.delete(cache.keys().next().value);
     }
     return json(data);
   } catch (error) {
-    return json({ error: error && error.message ? error.message : 'Không thể kết nối Sapo.', hint: '/api/health/config' }, 502);
+    if (request.signal?.aborted || error?.name === 'AbortError') return new Response(null, { status: 499 });
+    return json({
+      error: error && error.message ? error.message : 'Không thể kết nối Sapo.',
+      code: 'SAPO_SEARCH_FAILED',
+      hint: '/api/health/config'
+    }, 502);
   }
 }
-
 
 function validSapoPdfUrl(value) {
   try {
