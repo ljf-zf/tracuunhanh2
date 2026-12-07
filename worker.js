@@ -323,7 +323,7 @@ function statusLabel(value) {
     unpaid: 'Chưa thanh toán'
   };
   if (labels[key]) return labels[key];
-  return raw.replace(/_/g, ' ').replace(/\\b[a-z]/g, letter => letter.toUpperCase());
+  return raw.replace(/_/g, ' ').replace(/\b[a-z]/g, letter => letter.toUpperCase());
 }
 
 async function waitUnlessAborted(ms, signal) {
