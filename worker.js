@@ -271,7 +271,37 @@ function statusKey(value) {
   return 'other';
 }
 function statusLabel(value) {
-  const key = statusKey(value);
+  const raw = String(value || '').trim();
+  if (!raw) return 'Chưa rõ trạng thái';
+  const token = raw.toLowerCase().replace(/[ -]+/g, '_');
+  const exact = {
+    ready_to_ship: 'Chờ lấy hàng',
+    retry_ship: 'Chờ giao lại',
+    processed: 'Đã xử lý',
+    processing: 'Đang xử lý',
+    waiting_for_confirmation: 'Chờ xác nhận',
+    pending: 'Chờ xác nhận',
+    confirmed: 'Đã xác nhận',
+    packed: 'Đã đóng gói',
+    packing: 'Đang đóng gói',
+    shipped: 'Đã bàn giao vận chuyển',
+    shipping: 'Đang vận chuyển',
+    in_transit: 'Đang vận chuyển',
+    out_for_delivery: 'Đang giao hàng',
+    delivered: 'Đã giao',
+    completed: 'Đã hoàn thành',
+    cancelled: 'Đã hủy',
+    canceled: 'Đã hủy',
+    void: 'Đã hủy',
+    returned: 'Đã hoàn hàng',
+    return: 'Đang hoàn hàng',
+    delivery_failed: 'Giao hàng thất bại',
+    failed_delivery: 'Giao hàng thất bại',
+    refunded: 'Đã hoàn tiền',
+    refund: 'Đang hoàn tiền'
+  };
+  if (exact[token]) return exact[token];
+  const key = statusKey(raw);
   const labels = {
     cancelled: 'Đã hủy',
     delivered: 'Đã giao',
@@ -279,32 +309,11 @@ function statusLabel(value) {
     processing: 'Đang xử lý',
     pending: 'Chờ xác nhận',
     returned: 'Đã hoàn hàng',
-    failed: 'Giao thất bại',
+    failed: 'Giao hàng thất bại',
     refunded: 'Đã hoàn tiền'
   };
   if (labels[key]) return labels[key];
-  const raw = String(value || '').trim();
-  if (!raw) return 'Chưa rõ trạng thái';
-  const normalized = normalizeSearch(raw);
-  const exact = {
-    ready_to_ship: 'Chờ lấy hàng',
-    retry_ship: 'Chờ giao lại',
-    processed: 'Đã xử lý',
-    waiting_for_confirmation: 'Chờ xác nhận',
-    confirmed: 'Đã xác nhận',
-    packing: 'Đang đóng gói',
-    packed: 'Đã đóng gói',
-    shipped: 'Đã bàn giao vận chuyển',
-    in_transit: 'Đang vận chuyển',
-    out_for_delivery: 'Đang giao hàng',
-    delivery_failed: 'Giao hàng thất bại',
-    returned: 'Đã hoàn hàng',
-    refunded: 'Đã hoàn tiền',
-    cancelled: 'Đã hủy'
-  };
-  const token = raw.toLowerCase().replace(/[ -]+/g, '_');
-  if (exact[token]) return exact[token];
-  return raw.replace(/_/g, ' ').replace(/\b[a-z]/g, letter => letter.toUpperCase());
+  return raw.replace(/_/g, ' ').replace(/\\b[a-z]/g, letter => letter.toUpperCase());
 }
 
 async function fetchOrdersPage(config, env, page, scope = 'hot') {
