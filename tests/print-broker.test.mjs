@@ -281,3 +281,91 @@ test('Print Broker dispatches a QR job and waits for the Agent result', async ()
   assert.equal(result.ok, true);
   assert.equal(result.printerName, 'Xprinter');
 });
+
+
+function sapoAuthKv(connectionIds = 'shop-test') {
+  return {
+    async get(key, type) {
+      assert.equal(key, 'sapo-auth-current');
+      assert.equal(type, 'json');
+      return {
+        authorization: 'Bearer test-sapo-token',
+        xMarketAccountId: 'MTA4MDkzNQ==',
+        connectionIds,
+        channelType: ''
+      };
+    }
+  };
+}
+
+test('Search returns first page immediately and localizes TO CONFIRM RECEIVE', async () => {
+  const originalFetch = globalThis.fetch;
+  let upstreamCalls = 0;
+  globalThis.fetch = async input => {
+    upstreamCalls++;
+    const url = new URL(input);
+    assert.equal(url.pathname, '/v2/orders');
+    assert.equal(url.searchParams.get('page'), '1');
+    assert.equal(url.searchParams.get('limit'), '100');
+    const orders = Array.from({ length: 100 }, (_, index) => ({
+      id: String(index + 1),
+      channel_order_number: index === 0 ? 'ABC-ORDER-123' : `OTHER-${index}`,
+      channel_order_status: index === 0 ? 'TO CONFIRM RECEIVE' : 'PROCESSED',
+      created_at: '2026-12-07T10:00:00Z'
+    }));
+    return new Response(JSON.stringify({ orders, total: 200 }), {
+      status: 200, headers: { 'content-type': 'application/json' }
+    });
+  };
+  try {
+    const response = await worker.fetch(request('/api/search?q=ABC&scope=all&startPage=1&batchSize=1'), {
+      SAPO_AUTH_KV: sapoAuthKv('shop-first-page'),
+      MAX_PAGES: '45'
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(upstreamCalls, 1);
+    assert.equal(result.orders.length, 1);
+    assert.equal(result.orders[0].statusLabel, 'Chờ xác nhận đã nhận hàng');
+    assert.equal(result.orders[0].statusKey, 'awaiting_receipt');
+    assert.equal(result.nextPage, 2);
+    assert.equal(result.hasMore, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Search retries a transient Sapo 503 and succeeds', async () => {
+  const originalFetch = globalThis.fetch;
+  let upstreamCalls = 0;
+  globalThis.fetch = async () => {
+    upstreamCalls++;
+    if (upstreamCalls === 1) {
+      return new Response('temporarily unavailable', {
+        status: 503, headers: { 'retry-after': '0' }
+      });
+    }
+    return new Response(JSON.stringify({
+      orders: [{
+        id: 'retry-1',
+        channel_order_number: 'RETRY-ORDER-1',
+        channel_order_status: 'READY_TO_SHIP',
+        created_at: '2026-12-07T10:00:00Z'
+      }],
+      total: 1
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const response = await worker.fetch(request('/api/search?q=RETRY&scope=all&startPage=1&batchSize=1'), {
+      SAPO_AUTH_KV: sapoAuthKv('shop-retry'),
+      MAX_PAGES: '45'
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(upstreamCalls, 2);
+    assert.equal(result.count, 1);
+    assert.equal(result.orders[0].statusLabel, 'Chờ lấy hàng');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
