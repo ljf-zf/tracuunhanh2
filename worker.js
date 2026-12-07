@@ -384,6 +384,7 @@ async function fetchOrdersPage(config, env, page, scope = 'hot', requestSignal =
         `Sapo API tạm thời gặp lỗi HTTP ${response.status}.`;
       throw new Error(detail);
     }
+    try { await response.body?.cancel(); } catch (_) {}
     const retryAfter = Number(response.headers.get('retry-after'));
     const delay = Number.isFinite(retryAfter) && retryAfter > 0
       ? Math.min(2500, retryAfter * 1000)
@@ -402,7 +403,7 @@ async function fetchOrdersPage(config, env, page, scope = 'hot', requestSignal =
 }
 async function fetchCachedOrdersPage(config, env, page, scope, requestSignal = null) {
   const connectionKey = String(config.query?.connectionIds || env.SAPO_CONNECTION_IDS || '');
-  const key = `${scope}:${connectionKey}:${page}`;
+  const key = `${scope}:${connectionKey}:${config.query?.channelType || env.SAPO_CHANNEL_TYPE || ''}:${config.query?.sortBy || env.SAPO_SORT_BY || 'ISSUED_AT'}:${config.query?.orderBy || env.SAPO_ORDER_BY || 'desc'}:${config.headers?.['X-Market-Account-Id'] || env.SAPO_MARKET_ACCOUNT_ID || ''}:${page}`;
   const now = Date.now();
   const cached = orderPageCache.get(key);
   if (cached && cached.expires > now) return cached.value;
@@ -616,7 +617,7 @@ async function searchOrders(request, env) {
       elapsedMs: Date.now() - startedAt
     };
     const cacheSeconds = Math.max(0, Number(env.CACHE_SECONDS ?? CACHE_SECONDS_DEFAULT));
-    if (!nextPage && cacheSeconds > 0) cache.set(cacheKey, { expires: now + cacheSeconds * 1000, data });
+    if (startPage === 1 && !nextPage && cacheSeconds > 0) cache.set(cacheKey, { expires: now + cacheSeconds * 1000, data });
     if (cache.size > 150) {
       for (const [key, value] of cache) if (value.expires <= now) cache.delete(key);
       while (cache.size > 150) cache.delete(cache.keys().next().value);
