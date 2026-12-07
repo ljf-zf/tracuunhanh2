@@ -11,7 +11,7 @@ const ROOT = __dirname;
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 const PRINT_SCRIPT = path.join(ROOT, 'print.ps1');
 const QR_PRINT_SCRIPT = path.join(ROOT, 'print-qr.ps1');
-const VERSION = '2.3.0';
+const VERSION = '2.3.1';
 let socket = null;
 let reconnectTimer = null;
 let heartbeatTimer = null;
@@ -162,16 +162,17 @@ async function runOriginalPdf(message) {
 
       const pixels = sourceCtx.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height).data;
       let minX = sourceCanvas.width, minY = sourceCanvas.height, maxX = -1, maxY = -1;
-      // Ignore near-white antialiasing noise; include black text, borders, barcodes and QR modules.
-      for (let y = 0; y < sourceCanvas.height; y++) {
-        for (let x = 0; x < sourceCanvas.width; x++) {
+      // Scan every second pixel for the content bounds. A two-pixel safety margin
+      // is added below, so sampling at half resolution preserves visible content
+      // while reducing the CPU work by roughly 75% on large Sapo PDF pages.
+      for (let y = 0; y < sourceCanvas.height; y += 2) {
+        for (let x = 0; x < sourceCanvas.width; x += 2) {
           const i = (y * sourceCanvas.width + x) * 4;
-          const luminance = (pixels[i] * 299 + pixels[i + 1] * 587 + pixels[i + 2] * 114) / 1000;
-          if (luminance < 247) {
+          if (pixels[i] < 247 || pixels[i + 1] < 247 || pixels[i + 2] < 247) {
             if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
+            if (Math.min(x + 1, sourceCanvas.width - 1) > maxX) maxX = Math.min(x + 1, sourceCanvas.width - 1);
             if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
+            if (Math.min(y + 1, sourceCanvas.height - 1) > maxY) maxY = Math.min(y + 1, sourceCanvas.height - 1);
           }
         }
       }
