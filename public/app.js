@@ -280,7 +280,12 @@ async function printOriginalOrder(orderKey, button) {
     const preparing = originalPreparePromises.get(String(orderKey));
     if (preparing) {
       const prepared = await preparing;
-      if (!prepared) throw new Error('Sapo chưa chuẩn bị được PDF vận đơn. Hãy bấm in lại để thử một lượt mới.');
+      if (!prepared) {
+        // Pre-warm can time out while the Sapo notification is still arriving.
+        // Fall through to the direct route: Print Broker checks its PDF cache first
+        // and can dispatch a late-arriving PDF without making the operator click twice.
+        setStatus('Đang hoàn tất lấy vận đơn từ Sapo…');
+      }
     }
     const response = await fetch('/api/print-original', {
       method: 'POST', credentials: 'same-origin',
@@ -315,7 +320,6 @@ async function search(query, { force = false } = {}) {
   const merged = new Map();
   let scanned = 0;
   let nextPage = 1;
-  let totalPages = null;
   let finalData = null;
   try {
     while (nextPage && !signal.aborted && runId === activeSearchRun) {
@@ -323,9 +327,8 @@ async function search(query, { force = false } = {}) {
         q: query,
         scope: activeScope,
         startPage: String(nextPage),
-        batchSize: '3'
+        batchSize: nextPage === 1 ? '1' : '3'
       });
-      if (totalPages !== null) params.set('totalPages', String(totalPages));
       const requestStarted = performance.now();
       const response = await fetch(`/api/search?${params.toString()}`, {
         credentials: 'same-origin',
@@ -344,7 +347,6 @@ async function search(query, { force = false } = {}) {
       }
       if (runId !== activeSearchRun || signal.aborted) return;
       scanned += Number(data.scanned) || 0;
-      if (Number(data.totalOrders) > 0) totalPages = Math.ceil(Number(data.totalOrders) / 100);
       for (const order of (data.orders || [])) {
         const key = String(order.id || order.code);
         merged.set(key, order);
@@ -381,7 +383,6 @@ async function search(query, { force = false } = {}) {
       hasMore: false,
       partial
     });
-    const elapsed = ((performance.now() - (finalData?.startedAt || 0)) / 1000);
     setStatus(partial
       ? `Đã tìm ${finalOrders.length} đơn trong ${scanned} đơn; đã chạm giới hạn lịch sử.`
       : `Đã cập nhật từ Sapo · ${scanned} đơn đã kiểm tra.`);
