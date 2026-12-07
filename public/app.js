@@ -52,7 +52,7 @@ function renderOrders(data) {
       <div class="order-status ${statusClass}">${escapeHtml(order.statusLabel || order.status || 'Chưa rõ trạng thái')}</div>
       ${order.trackingCode ? `<div class="tracking-code">Mã vận đơn: ${escapeHtml(order.trackingCode)}</div>` : ''}
       ${items}
-      <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">▦ In QR</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">▤ In vận đơn Sapo</button></div>
+      <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">In QR</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">In bill</button></div>
     </article>`;
   }).join('');
   // Warm the first visible Sapo PDF while the operator reviews the result.
