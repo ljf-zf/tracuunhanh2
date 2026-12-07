@@ -7,7 +7,7 @@ $('save').addEventListener('click',async()=>{
  let origin;
  try{origin=new URL(workerUrl).origin;if(new URL(workerUrl).protocol!=='https:')throw new Error();}catch(_){$('status').textContent='Worker URL phải là HTTPS hợp lệ.';return;}
  if(bridgeToken.length<32){$('status').textContent='Bridge token cần tối thiểu 32 ký tự.';return;}
- if(syncSecret && syncSecret.length<20){$('status').textContent='SAPO_SYNC_SECRET phải có tối thiểu 20 ký tự.';return;}
+ if(syncSecret.length<20){$('status').textContent='SAPO_SYNC_SECRET phải có tối thiểu 20 ký tự.';return;}
  const granted=await chrome.permissions.request({origins:[origin+'/*']});
  if(!granted){$('status').textContent='Chưa cấp quyền kết nối Worker.';return;}
  await chrome.storage.local.set({workerUrl,bridgeToken,syncSecret});
