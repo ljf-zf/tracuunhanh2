@@ -29,6 +29,7 @@ function fmtDate(value) {
 function renderOrders(data) {
   $('result-count').textContent = `${data.count} đơn`;
   $('result-subtitle').textContent = `Từ khóa “${data.query || ''}” · Đã kiểm tra ${data.scanned} đơn`;
+  $('partial-warning').textContent = data.partialReason || 'Đã chạm giới hạn số trang kiểm tra; kết quả có thể chưa bao gồm đơn cũ hơn.';
   $('partial-warning').classList.toggle('hidden', !data.partial);
   const results = $('results');
   currentOrders.clear();
