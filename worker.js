@@ -788,6 +788,7 @@ export class PrintBroker {
     this.pending = new Map();
     this.pendingOriginal = new Map();
     this.pendingPrepare = new Map();
+    this.prefetchedPdfBytes = new Map();
     this.busy = false;
   }
 
@@ -863,12 +864,29 @@ export class PrintBroker {
           (item.orderId && item.orderId === safe.orderId) ||
           (item.orderCode && safe.orderCode && item.orderCode === safe.orderCode);
         const preparing = [...this.pendingPrepare.values()].filter(matchesOrder);
+        const waiting = [...this.pendingOriginal.values()].find(matchesOrder);
+        let prefetchError = null;
+        if (preparing.length || waiting) {
+          try {
+            const bytes = await this.fetchPdfBytes(safe);
+            const cached = { bytes, expires: Date.now() + 2 * 60 * 1000 };
+            this.prefetchedPdfBytes.set(`id:${safe.orderId}`, cached);
+            if (safe.orderCode) this.prefetchedPdfBytes.set(`code:${safe.orderCode}`, cached);
+            while (this.prefetchedPdfBytes.size > 20) {
+              this.prefetchedPdfBytes.delete(this.prefetchedPdfBytes.keys().next().value);
+            }
+          } catch (error) {
+            prefetchError = error;
+            console.warn('[PrintBroker] PDF prefetch failed:', String(error?.message || error).slice(0, 180));
+          }
+        }
         for (const waitingPrepare of preparing) {
           clearTimeout(waitingPrepare.timer);
           this.pendingPrepare.delete(waitingPrepare.requestId);
-          waitingPrepare.resolve({ ok: true, prepared: true, cached: false, message: 'PDF vận đơn đã sẵn sàng.' });
+          waitingPrepare.resolve(prefetchError
+            ? { ok: false, prepared: false, error: 'Sapo đã trả sự kiện nhưng chưa tải được PDF vận đơn. Hãy thử in trực tiếp lại.' }
+            : { ok: true, prepared: true, cached: false, message: 'PDF vận đơn đã tải sẵn.' });
         }
-        const waiting = [...this.pendingOriginal.values()].find(matchesOrder);
         if (waiting) {
           clearTimeout(waiting.timer);
           this.pendingOriginal.delete(waiting.requestId);
@@ -1017,37 +1035,57 @@ export class PrintBroker {
     return json({ ok: false, error: 'Không tìm thấy endpoint Print Broker.' }, 404);
   }
 
-  async dispatchPdfRecord(record, requestId) {
-    const sockets = this.state.getWebSockets();
-    const agent = sockets.find(item => (item.deserializeAttachment() || {}).role !== 'bridge');
-    if (!agent) return { ok: false, error: 'Print Agent đã ngắt kết nối.' };
+  async fetchPdfBytes(record) {
     let response;
     try {
-      // CDN vận đơn có thể chuyển hướng sang URL lưu trữ PDF khác cùng hệ thống.
-      // Cho phép theo redirect nhưng chỉ chấp nhận đích HTTPS thuộc dktcdn.net.
       response = await fetch(record.pdfUrl, {
         headers: { Accept: 'application/pdf' },
         redirect: 'follow'
       });
     } catch (error) {
       const detail = String(error?.message || error || 'fetch failed').slice(0, 180);
-      console.warn('[PrintBroker] PDF fetch failed:', detail);
-      return { ok: false, error: `Không tải được PDF từ CDN Sapo: ${detail}` };
+      throw new Error(`Không tải được PDF từ CDN Sapo: ${detail}`);
     }
     try {
       const finalUrl = new URL(response.url || record.pdfUrl);
       if (finalUrl.protocol !== 'https:' ||
           !(finalUrl.hostname === 'dktcdn.net' || finalUrl.hostname.endsWith('.dktcdn.net'))) {
-        return { ok: false, error: 'CDN Sapo chuyển hướng tới máy chủ ngoài danh sách an toàn.' };
+        throw new Error('CDN Sapo chuyển hướng tới máy chủ ngoài danh sách an toàn.');
       }
-    } catch (_) {
-      return { ok: false, error: 'URL PDF sau chuyển hướng không hợp lệ.' };
+    } catch (error) {
+      throw error instanceof TypeError ? new Error('URL PDF sau chuyển hướng không hợp lệ.') : error;
     }
-    if (!response.ok) return { ok: false, error: `Máy chủ PDF trả về HTTP ${response.status}.` };
+    if (!response.ok) throw new Error(`Máy chủ PDF trả về HTTP ${response.status}.`);
     const bytes = await response.arrayBuffer();
-    if (bytes.byteLength < 8 || bytes.byteLength > 12 * 1024 * 1024) return { ok: false, error: 'PDF không hợp lệ hoặc vượt giới hạn 12 MB.' };
-    if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') return { ok: false, error: 'Tệp Sapo trả về không phải PDF.' };
-    const binary = new Uint8Array(bytes);
+    if (bytes.byteLength < 8 || bytes.byteLength > 12 * 1024 * 1024) {
+      throw new Error('PDF không hợp lệ hoặc vượt giới hạn 12 MB.');
+    }
+    if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') {
+      throw new Error('Tệp Sapo trả về không phải PDF.');
+    }
+    return new Uint8Array(bytes);
+  }
+
+  async dispatchPdfRecord(record, requestId) {
+    const sockets = this.state.getWebSockets();
+    const agent = sockets.find(item => (item.deserializeAttachment() || {}).role !== 'bridge');
+    if (!agent) return { ok: false, error: 'Print Agent đã ngắt kết nối.' };
+
+    const idKey = `id:${record.orderId}`;
+    const codeKey = `code:${record.orderCode || ''}`;
+    let cached = this.prefetchedPdfBytes.get(idKey) || (record.orderCode ? this.prefetchedPdfBytes.get(codeKey) : null);
+    if (cached && cached.expires > Date.now()) {
+      this.prefetchedPdfBytes.delete(idKey);
+      if (record.orderCode) this.prefetchedPdfBytes.delete(codeKey);
+    } else {
+      if (cached) {
+        this.prefetchedPdfBytes.delete(idKey);
+        if (record.orderCode) this.prefetchedPdfBytes.delete(codeKey);
+      }
+      cached = { bytes: await this.fetchPdfBytes(record) };
+    }
+
+    const binary = cached.bytes;
     let binaryString = '';
     for (let i = 0; i < binary.length; i += 0x8000) binaryString += String.fromCharCode(...binary.subarray(i, i + 0x8000));
     const pdfBase64 = btoa(binaryString);
