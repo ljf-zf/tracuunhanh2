@@ -910,7 +910,18 @@ export class PrintBroker {
       const orderCode = String(body.orderCode || '');
       let record = orderId ? await this.state.storage.get(`sapo-print-id:${orderId}`) : null;
       if (!record && orderCode) record = await this.state.storage.get(`sapo-print-code:${orderCode}`);
-      if (record && validSapoPdfUrl(record.pdfUrl)) return json({ ok: true, prepared: true, cached: true, message: 'PDF đã có sẵn.' });
+      if (record && validSapoPdfUrl(record.pdfUrl)) {
+        try {
+          const bytes = await this.fetchPdfBytes(record);
+          const cached = { bytes, expires: Date.now() + 2 * 60 * 1000 };
+          this.prefetchedPdfBytes.set(`id:${record.orderId}`, cached);
+          if (record.orderCode) this.prefetchedPdfBytes.set(`code:${record.orderCode}`, cached);
+          return json({ ok: true, prepared: true, cached: true, message: 'PDF đã tải sẵn.' });
+        } catch (_) {
+          // The direct print route will make one fresh download attempt.
+          return json({ ok: true, prepared: true, cached: true, message: 'Đã tìm thấy PDF; sẽ tải khi gửi in.' });
+        }
+      }
       const requestId = crypto.randomUUID();
       const result = await new Promise(resolve => {
         const timer = setTimeout(() => {
