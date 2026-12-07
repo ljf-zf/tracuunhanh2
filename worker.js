@@ -1,5 +1,6 @@
 const cache = new Map();
-const MAX_PAGES_DEFAULT = 10;
+const MAX_PAGES_DEFAULT = 45;
+const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
 const WORKER_VERSION = '2.0.0';
 const AUTH_KV_KEY = 'sapo-auth-current';
@@ -338,7 +339,7 @@ async function configHealth(env) {
       originConfigured: Boolean(String(env.SAPO_ORIGIN || '').trim()),
       connectionIdsConfigured: Boolean(String(env.SAPO_CONNECTION_IDS || '').trim()),
       statusFilterConfigured: Boolean(String(env.SAPO_CHANNEL_ORDER_STATUS || '').trim()),
-      maxPages: Math.max(1, Math.min(60, Number(env.MAX_PAGES || MAX_PAGES_DEFAULT)))
+      maxPages: Math.max(1, Math.min(MAX_PAGES_HARD_LIMIT, Number(env.MAX_PAGES || MAX_PAGES_DEFAULT)))
     },
     note: 'Chỉ hiển thị trạng thái, không trả về giá trị token hoặc khóa đồng bộ.'
   };
@@ -428,18 +429,21 @@ async function searchOrders(request, env) {
     catch (authError) {
       return json({ error: authError?.message || 'Chưa có token Sapo hợp lệ.', hint: '/api/health/config' }, 503);
     }
-    const maxPages = Math.max(1, Math.min(60, Number(env.MAX_PAGES || MAX_PAGES_DEFAULT)));
+    const maxPages = Math.max(1, Math.min(MAX_PAGES_HARD_LIMIT, Number(env.MAX_PAGES || MAX_PAGES_DEFAULT)));
     const first = await fetchOrdersPage(config, env, 1, scope);
     const all = [...first.orders];
-    let reachedEnd = first.orders.length === 0;
-    let targetPages = first.total > 0 ? Math.ceil(first.total / 100) : maxPages;
-    targetPages = Math.max(1, Math.min(maxPages, targetPages));
-    for (let page = 2; page <= targetPages; page++) {
-      const result = await fetchOrdersPage(config, env, page, scope);
-      if (!result.orders.length) { reachedEnd = true; break; }
-      all.push(...result.orders);
-      if (first.total > 0 && all.length >= first.total) { reachedEnd = true; break; }
-      if (first.total === 0 && result.orders.length < 100) { reachedEnd = true; break; }
+    let reachedEnd = first.orders.length === 0 || (first.total > 0 && all.length >= first.total) || first.orders.length < 100;
+    const targetPages = first.total > 0 ? Math.min(maxPages, Math.ceil(first.total / 100)) : maxPages;
+    // Fetch in small concurrent batches to scan substantially deeper without a long serial wait.
+    for (let startPage = 2; !reachedEnd && startPage <= targetPages; startPage += 5) {
+      const pageNumbers = Array.from({ length: Math.min(5, targetPages - startPage + 1) }, (_, index) => startPage + index);
+      const batch = await Promise.all(pageNumbers.map(page => fetchOrdersPage(config, env, page, scope)));
+      for (const result of batch) {
+        if (!result.orders.length) { reachedEnd = true; break; }
+        all.push(...result.orders);
+        if (first.total > 0 && all.length >= first.total) { reachedEnd = true; break; }
+        if (first.total === 0 && result.orders.length < 100) { reachedEnd = true; break; }
+      }
     }
     const mapped = all.map(mapOrder);
     const matches = mapped.filter(order => {

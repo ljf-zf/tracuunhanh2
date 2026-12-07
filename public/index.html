@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#14532d">
-  <meta name="description" content="Tra cứu đơn Sapo bằng mã đơn, mã vận đơn hoặc địa chỉ giao hàng">
+  <meta name="description" content="Tra cứu đơn Sapo bằng mã đơn hoặc mã vận đơn">
   <title>Tra đơn nhanh · Sapo</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/styles.css">
@@ -14,31 +14,31 @@
     <header class="topbar">
       <div class="brand-icon" aria-hidden="true">⚡</div>
       <div class="brand-copy"><h1>Tra cứu nhanh</h1><p>Sapo · Đơn hỏa tốc</p></div>
+      <div id="printer-status" class="printer-status" role="status" aria-label="Trạng thái kết nối"><span class="printer-dot printer-agent-dot" title="Máy in"></span><span class="printer-dot printer-bridge-dot" title="Sapo Bridge"></span></div>
     </header>
-    <div id="printer-status" class="printer-status" role="status"><span class="printer-dot"></span> Đang kiểm tra kết nối máy in…</div>
     <section id="search-panel" class="hidden">
       <section class="search-card">
         <div class="eyebrow">TÌM ĐƠN HÀNG</div>
-        <h2>Mã đơn, mã vận đơn hoặc địa chỉ</h2>
-        <p class="muted">Tra cứu bằng mã đơn hoặc quét QR trên vận đơn.</p>
+        <h2>Mã đơn hoặc mã vận đơn</h2>
+        <p class="muted">Nhập mã để tự động tra cứu hoặc quét QR trên vận đơn.</p>
         <form id="search-form" class="search-form">
+          <section id="scanner-panel" class="scanner-panel hidden" aria-label="Quét mã QR">
+            <div class="scanner-heading"><strong>Quét mã QR đơn hàng</strong><button id="scanner-close" type="button" class="scanner-close">Đóng ✕</button></div>
+            <video id="qr-video" autoplay muted playsinline></video>
+            <p class="muted">Đưa mã QR vào giữa khung hình để tự động tra cứu.</p>
+          </section>
           <div class="input-wrap">
             <span aria-hidden="true">⌕</span>
-            <input id="last4" type="search" inputmode="text" maxlength="100" placeholder="Nhập..." autocomplete="off" aria-label="Mã đơn, mã vận đơn hoặc địa chỉ" required>
+            <input id="last4" type="search" inputmode="text" maxlength="100" placeholder="Nhập mã đơn..." autocomplete="off" aria-label="Mã đơn hoặc mã vận đơn" required>
             <button id="clear" type="button" class="clear-button" aria-label="Xóa">×</button>
           </div>
-          <button id="search-button" class="primary search-button" type="submit">Tra cứu</button><button id="scan-button" class="scan-button" type="button">▦ Quét QR</button>
+          <button id="scan-button" class="scan-button" type="button" aria-label="Quét mã QR">▦ QR</button>
         </form>
       </section>
       <div class="scope-tabs" role="tablist" aria-label="Phạm vi đơn hàng">
         <button type="button" class="scope-tab active" data-scope="hot" role="tab" aria-selected="true">Hỏa tốc</button>
         <button type="button" class="scope-tab" data-scope="all" role="tab" aria-selected="false">Tất cả</button>
       </div>
-      <section id="scanner-panel" class="scanner-panel hidden" aria-label="Quét mã QR">
-        <div class="scanner-heading"><strong>Quét mã QR đơn hàng</strong><button id="scanner-close" type="button" class="scanner-close">Đóng ✕</button></div>
-        <video id="qr-video" autoplay muted playsinline></video>
-        <p class="muted">Giữ mã QR trong khung camera. Hệ thống sẽ tự nhận diện và tra cứu.</p>
-      </section>
       <section id="results-section" class="results-section hidden" aria-live="polite">
         <div class="results-heading"><div><h2>Kết quả tra cứu</h2><p id="result-subtitle" class="muted"></p></div><span id="result-count" class="count-pill">0 đơn</span></div>
         <div id="results"></div>
