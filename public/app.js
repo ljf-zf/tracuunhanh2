@@ -369,7 +369,7 @@ $('search-form').addEventListener('submit', event => { event.preventDefault(); s
 $('last4').addEventListener('input', event => {
   clearTimeout(searchTimer);
   const value = event.target.value.trim();
-  if (value.length >= 2) searchTimer = setTimeout(() => search(value), 550);
+  if (value.length >= 2) searchTimer = setTimeout(() => search(value), 250);
   else { lastQuery = ''; if (activeController) activeController.abort(); }
 });
 $('clear').addEventListener('click', () => {
