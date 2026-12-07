@@ -17,7 +17,7 @@
     "SAPO_SORT_BY": "ISSUED_AT",
     "SAPO_ORDER_BY": "desc",
     "SAPO_CHANNEL_ORDER_STATUS": "PROCESSED,READY_TO_SHIP,RETRY_SHIP",
-    "MAX_PAGES": "10",
+    "MAX_PAGES": "45",
     "CACHE_SECONDS": "10"
   },
   "secrets": {
