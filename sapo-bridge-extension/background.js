@@ -25,7 +25,7 @@ async function flushSapoAuthSync() {
   pendingAuthSync = null;
   try {
     const config = await getConfig();
-    const workerUrl = String(config.workerUrl || '').trim().replace(/\\/+$/, '');
+    const workerUrl = String(config.workerUrl || '').trim().replace(/\/+$/, '');
     const syncSecret = String(config.syncSecret || '').trim();
     if (!workerUrl || !syncSecret) {
       console.info('[Sapo Print Bridge] Chưa cấu hình SAPO_SYNC_SECRET; bỏ qua tự đồng bộ phiên.');
@@ -163,7 +163,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === 'SAPO_AUTH_CAPTURE') {
-    if (!/mysapogo\\.com|market-place\\.sapoapps\\.vn/i.test(sender.url || sender.tab?.url || '')) return;
+    if (!/mysapogo\.com|market-place\.sapoapps\.vn/i.test(sender.url || sender.tab?.url || '')) return;
     queueSapoAuthSync(message.auth);
   }
   if (message?.type === 'SAPO_PRINT_EVENT') {
