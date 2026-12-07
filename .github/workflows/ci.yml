@@ -20,11 +20,27 @@ jobs:
         run: npm test
       - name: Validate main Worker bundle
         run: npm run check
+      - name: Validate extension and Print Agent JavaScript
+        run: |
+          node --check sapo-bridge-extension/background.js
+          node --check sapo-bridge-extension/content.js
+          node --check sapo-bridge-extension/hook-main.js
+          node --check sapo-bridge-extension/popup.js
+          node --check print-agent/agent.js
+          node -e "JSON.parse(require('node:fs').readFileSync('sapo-bridge-extension/manifest.json', 'utf8'))"
       - name: Package Windows Print Agent
         run: zip -r sapo-print-agent.zip print-agent -x "print-agent/config.json" "print-agent/node_modules/*"
+      - name: Package Sapo Print Bridge Extension
+        run: zip -r sapo-print-bridge-extension.zip sapo-bridge-extension
       - name: Upload Print Agent package
         uses: actions/upload-artifact@v4
         with:
           name: sapo-print-agent-2.3.1
           path: sapo-print-agent.zip
+          if-no-files-found: error
+      - name: Upload Sapo Print Bridge Extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: sapo-print-bridge-extension-1.1.0
+          path: sapo-print-bridge-extension.zip
           if-no-files-found: error
