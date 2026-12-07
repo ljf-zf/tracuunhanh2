@@ -246,18 +246,36 @@ function mapOrder(o) {
     address: getAddress(o),
     ...getPrintFields(o),
     items: getItems(o),
-    status: String(o.channel_order_status || o.status_name || o.status || '')
+    status: String(o.channel_order_status || o.status_name || o.status || o.fulfillment_status || ''),
+    statusLabel: statusLabel(o.channel_order_status || o.status_name || o.status || o.fulfillment_status || ''),
+    statusKey: statusKey(o.channel_order_status || o.status_name || o.status || o.fulfillment_status || '')
   };
 }
 
-async function fetchOrdersPage(config, env, page) {
+
+function statusKey(value) {
+  const s = normalizeSearch(value);
+  if (/cancel|cancelled|canceled|huy|void|closed/.test(s)) return 'cancelled';
+  if (/delivered|completed|done|giao thanh cong|da giao|received/.test(s)) return 'delivered';
+  if (/shipping|in transit|transit|delivering|dang giao|dang van chuyen|picked up|out for delivery/.test(s)) return 'shipping';
+  return 'other';
+}
+function statusLabel(value) {
+  const key = statusKey(value);
+  if (key === 'cancelled') return 'Đã hủy';
+  if (key === 'delivered') return 'Đã giao';
+  if (key === 'shipping') return 'Đang giao';
+  return String(value || 'Chưa rõ trạng thái');
+}
+
+async function fetchOrdersPage(config, env, page, scope = 'hot') {
   const url = new URL('/v2/orders', config.origin);
   const params = {
     channelType: config.query?.channelType || env.SAPO_CHANNEL_TYPE,
     connectionIds: config.query?.connectionIds || env.SAPO_CONNECTION_IDS,
     sortBy: config.query?.sortBy || env.SAPO_SORT_BY || 'ISSUED_AT',
     orderBy: config.query?.orderBy || env.SAPO_ORDER_BY || 'desc',
-    channelOrderStatus: config.query?.channelOrderStatus || env.SAPO_CHANNEL_ORDER_STATUS || 'READY_TO_SHIP,RETRY_SHIP'
+    channelOrderStatus: scope === 'all' ? '' : (config.query?.channelOrderStatus || env.SAPO_CHANNEL_ORDER_STATUS || 'READY_TO_SHIP,RETRY_SHIP')
   };
   for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && String(value).trim() !== '') url.searchParams.set(key, String(value));
   url.searchParams.set('page', String(page));
@@ -398,7 +416,8 @@ async function searchOrders(request, env) {
   const normalizedQuery = normalizeSearch(query);
   if (normalizedQuery.length < 2) return json({ error: 'Nhập ít nhất 2 ký tự của mã đơn, mã vận đơn hoặc địa chỉ giao hàng.' }, 400);
   if (query.length > 100) return json({ error: 'Từ khóa quá dài.' }, 400);
-  const cacheKey = normalizedQuery;
+  const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'hot';
+  const cacheKey = `${scope}:${normalizedQuery}`;
   const now = Date.now();
   const cached = cache.get(cacheKey);
   if (cached && cached.expires > now) return json({ ...cached.data, cached: true });
@@ -410,13 +429,13 @@ async function searchOrders(request, env) {
       return json({ error: authError?.message || 'Chưa có token Sapo hợp lệ.', hint: '/api/health/config' }, 503);
     }
     const maxPages = Math.max(1, Math.min(60, Number(env.MAX_PAGES || MAX_PAGES_DEFAULT)));
-    const first = await fetchOrdersPage(config, env, 1);
+    const first = await fetchOrdersPage(config, env, 1, scope);
     const all = [...first.orders];
     let reachedEnd = first.orders.length === 0;
     let targetPages = first.total > 0 ? Math.ceil(first.total / 100) : maxPages;
     targetPages = Math.max(1, Math.min(maxPages, targetPages));
     for (let page = 2; page <= targetPages; page++) {
-      const result = await fetchOrdersPage(config, env, page);
+      const result = await fetchOrdersPage(config, env, page, scope);
       if (!result.orders.length) { reachedEnd = true; break; }
       all.push(...result.orders);
       if (first.total > 0 && all.length >= first.total) { reachedEnd = true; break; }
@@ -434,6 +453,7 @@ async function searchOrders(request, env) {
     const partial = !reachedEnd && (all.length >= maxPages * 100 || (first.total > 0 && all.length < first.total));
     const data = {
       query,
+      scope,
       count: matches.length,
       orders: matches,
       scanned: all.length,
