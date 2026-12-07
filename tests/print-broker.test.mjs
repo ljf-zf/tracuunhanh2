@@ -369,3 +369,41 @@ test('Search retries a transient Sapo 503 and succeeds', async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test('Search keeps already matched orders when an older Sapo page repeatedly returns 503', async () => {
+  const originalFetch = globalThis.fetch;
+  let pageTwoCalls = 0;
+  globalThis.fetch = async input => {
+    const page = Number(new URL(input).searchParams.get('page'));
+    if (page === 2) {
+      pageTwoCalls++;
+      return new Response('temporarily unavailable', { status: 503, headers: { 'retry-after': '0' } });
+    }
+    const orders = Array.from({ length: 100 }, (_, index) => ({
+      id: `${page}-${index}`,
+      channel_order_number: page === 1 && index === 0 ? 'MATCH-ORDER-ABC' : `P${page}-ORDER-${index}`,
+      channel_order_status: 'PROCESSED',
+      created_at: '2026-12-07T10:00:00Z'
+    }));
+    return new Response(JSON.stringify({ orders, total: 300 }), {
+      status: 200, headers: { 'content-type': 'application/json' }
+    });
+  };
+  try {
+    const response = await worker.fetch(request('/api/search?q=MATCH&scope=all&startPage=1&batchSize=3'), {
+      SAPO_AUTH_KV: sapoAuthKv('shop-partial-503'),
+      MAX_PAGES: '45'
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(pageTwoCalls, 3);
+    assert.equal(result.count, 1);
+    assert.equal(result.orders[0].code, 'MATCH-ORDER-ABC');
+    assert.equal(result.partial, true);
+    assert.equal(result.failedPage, 2);
+    assert.match(result.partialReason, /Sapo tạm thời lỗi/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
