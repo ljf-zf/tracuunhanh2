@@ -1,6 +1,6 @@
 # Hướng dẫn cài Print Agent Windows
 
-Print Agent nhận lệnh in trực tiếp qua WebSocket bảo mật từ Cloudflare Worker. Agent giữ nguyên chức năng in bill dựng từ dữ liệu đơn, in PDF vận đơn gốc do Sapo tạo và bổ sung in mã QR A6 từ nút `In QR` trên từng đơn trong website Tra cứu nhanh. Phiên bản Agent hỗ trợ in QR là 2.3.0 trở lên. Agent **không có hàng đợi**: khi máy tính tắt hoặc mất kết nối, web báo lỗi và không lưu lệnh để in bù.
+Print Agent nhận lệnh in trực tiếp qua WebSocket bảo mật từ Cloudflare Worker. Agent giữ nguyên chức năng in bill dựng từ dữ liệu đơn, in PDF vận đơn gốc do Sapo tạo và bổ sung in mã QR A6 từ nút `In QR` trên từng đơn trong website Tra cứu nhanh. Phiên bản Agent hỗ trợ in QR là 2.3.1 trở lên. Agent **không có hàng đợi**: khi máy tính tắt hoặc mất kết nối, web báo lỗi và không lưu lệnh để in bù.
 
 ## 1. Chuẩn bị Secret trên Cloudflare
 
@@ -66,7 +66,7 @@ Chức năng in vận đơn gốc cần SumatraPDF trên Windows để gửi PDF
 
 ## 6. In QR A6 bằng Tra cứu nhanh
 
-1. Cập nhật thư mục Print Agent từ nhánh đã triển khai, bảo đảm có file `print-qr.ps1` và Agent phiên bản 2.3.0 trở lên.
+1. Cập nhật thư mục Print Agent từ nhánh đã triển khai, bảo đảm có file `print-qr.ps1` và Agent phiên bản 2.3.1 trở lên.
 2. Mở Printing Preferences của driver máy in Windows và bật/khai báo khổ giấy A6 (105 × 148 mm).
 3. Mở trang `/qr-studio.html` trên điện thoại bằng HTTPS và cho phép quyền camera.
 4. Nhấn **Quét QR**, đưa mã vào khung camera, sau đó chỉnh sửa nội dung nếu cần.
