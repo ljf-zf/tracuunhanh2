@@ -51,9 +51,7 @@ function renderOrders(data) {
       <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">▦ In QR</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">▤ In vận đơn Sapo</button></div>
     </article>`;
   }).join('');
-  // Bắt đầu lấy trước PDF của toàn bộ đơn ngay khi kết quả vừa render.
-  // Giới hạn 2 yêu cầu đồng thời để tránh dồn lệnh vào Sapo.
-  for (const order of data.orders) prepareOriginalOrder(String(order.id || order.code));
+  // Chỉ chuẩn bị PDF khi người dùng sắp in một đơn; tránh gọi Sapo hàng loạt ở tab Tất cả.
 }
 
 async function updatePrinterStatus() {
