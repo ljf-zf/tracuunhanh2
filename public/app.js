@@ -273,8 +273,6 @@ async function search(query, { force = false } = {}) {
   lastQuery = query;
   if (activeController) activeController.abort();
   activeController = new AbortController();
-  $('search-button').disabled = true;
-  $('search-button').textContent = 'Đang tìm…';
   resultsSection.classList.remove('hidden');
   $('results').innerHTML = `<div class="empty-state">Đang tìm các đơn mới nhất…</div>`;
   setStatus('Đang kết nối Sapo…');
