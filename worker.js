@@ -1,6 +1,5 @@
 const cache = new Map();
 const orderPageCache = new Map();
-const orderPageInflight = new Map();
 const ORDER_PAGE_CACHE_MS = 30000;
 const SEARCH_PAGE_CONCURRENCY = 8;
 const MAX_PAGES_DEFAULT = 45;
@@ -314,9 +313,7 @@ async function fetchCachedOrdersPage(config, env, page, scope) {
   const now = Date.now();
   const cached = orderPageCache.get(key);
   if (cached && cached.expires > now) return cached.value;
-  if (orderPageInflight.has(key)) return orderPageInflight.get(key);
-
-  const pending = fetchOrdersPage(config, env, page, scope).then(value => {
+  const value = await fetchOrdersPage(config, env, page, scope).then(value => {
     orderPageCache.set(key, { expires: Date.now() + ORDER_PAGE_CACHE_MS, value });
     if (orderPageCache.size > 120) {
       for (const [cacheKey, entry] of orderPageCache) {
@@ -325,9 +322,8 @@ async function fetchCachedOrdersPage(config, env, page, scope) {
       while (orderPageCache.size > 120) orderPageCache.delete(orderPageCache.keys().next().value);
     }
     return value;
-  }).finally(() => orderPageInflight.delete(key));
-  orderPageInflight.set(key, pending);
-  return pending;
+  });
+  return value;
 }
 
 async function configHealth(env) {
@@ -426,7 +422,6 @@ async function syncSapoAuth(request, env) {
     await env.SAPO_AUTH_KV.put(AUTH_KV_KEY, JSON.stringify(record), { expirationTtl: AUTH_KV_TTL_SECONDS });
     cache.clear();
     orderPageCache.clear();
-    orderPageInflight.clear();
   } catch (_) {
     return json({ ok: false, error: 'Không thể lưu token vào Cloudflare KV. Kiểm tra quyền ghi của binding SAPO_AUTH_KV.' }, 500);
   }
