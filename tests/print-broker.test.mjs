@@ -198,14 +198,25 @@ test('Print Broker yêu cầu Bridge kích hoạt Sapo rồi chuyển PDF gốc 
 });
 
 
-test('QR print API requires the configured PIN', async () => {
+test('QR print API no longer requires a PIN', async () => {
+  let forwarded = null;
+  const fakeNamespace = {
+    idFromName: () => 'printer',
+    get: () => ({ fetch: async (_url, init) => {
+      forwarded = JSON.parse(init.body);
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }})
+  };
   const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(100)]);
   const response = await worker.fetch(request('/api/qr-print', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-print-pin': 'wrong' },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ imageBase64: png.toString('base64'), copies: 1 })
-  }), { PRINT_WEB_PIN: 'correct-pin' });
-  assert.equal(response.status, 401);
+  }), { PRINT_BROKER: fakeNamespace });
+  assert.equal(response.status, 200);
+  assert.equal(forwarded.copies, 1);
 });
 
 test('QR print API validates PNG signature and forwards a single copy', async () => {
