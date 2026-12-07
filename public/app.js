@@ -29,8 +29,6 @@ function fmtDate(value) {
 function renderOrders(data) {
   $('result-count').textContent = `${data.count} đơn`;
   $('result-subtitle').textContent = `Từ khóa “${data.query || ''}” · Đã kiểm tra ${data.scanned} đơn`;
-  $('partial-warning').textContent = data.partialReason || 'Đã chạm giới hạn số trang kiểm tra; kết quả có thể chưa bao gồm đơn cũ hơn.';
-  $('partial-warning').classList.toggle('hidden', !data.partial);
   const results = $('results');
   currentOrders.clear();
   if (!data.orders.length) {
@@ -48,8 +46,16 @@ function renderOrders(data) {
       ? order.items.map(item => `<div class="product-row"><div class="product-main"><div class="sku-line"><span class="product-sku">${item.sku ? escapeHtml(item.sku) : 'Chưa có SKU'}</span><span class="qty">× ${Number(item.quantity) || 0}</span></div><div class="product-name">${escapeHtml(item.name)}${item.variant ? ` · ${escapeHtml(item.variant)}` : ''}</div></div></div>`).join('')
       : `<div class="empty-products">API chưa trả về chi tiết sản phẩm cho đơn này.</div>`;
     return `<article class="order-card">
-      <div class="order-top"><div><div class="order-code">${escapeHtml(order.code)}</div><div class="order-date">${escapeHtml(fmtDate(order.createdAt))}</div></div><span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(order.carrier || 'Chưa xác định')}</span></div>
-      <div class="order-status ${statusClass}">${escapeHtml(order.statusLabel || order.status || 'Chưa rõ trạng thái')}</div>
+      <div class="order-top">
+        <div class="order-heading">
+          <div class="order-code-row">
+            <div class="order-code">${escapeHtml(order.code)}</div>
+            <span class="order-status ${statusClass}">${escapeHtml(order.statusLabel || order.status || 'Chưa rõ trạng thái')}</span>
+          </div>
+          <div class="order-date">${escapeHtml(fmtDate(order.createdAt))}</div>
+        </div>
+        <span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(order.carrier || 'Chưa xác định')}</span>
+      </div>
       ${order.trackingCode ? `<div class="tracking-code">Mã vận đơn: ${escapeHtml(order.trackingCode)}</div>` : ''}
       ${items}
       <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">In QR</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">In bill</button></div>
@@ -384,9 +390,7 @@ async function search(query, { force = false } = {}) {
       hasMore: false,
       partial
     });
-    setStatus(partial
-      ? `Đã tìm ${finalOrders.length} đơn trong ${scanned} đơn; đã chạm giới hạn lịch sử.`
-      : `Đã cập nhật từ Sapo · ${scanned} đơn đã kiểm tra.`);
+    setStatus(`Đã tìm ${finalOrders.length} đơn · đã kiểm tra ${scanned} đơn.`);
   } catch (error) {
     if (error.name !== 'AbortError' && runId === activeSearchRun) {
       $('results').innerHTML = `<div class="empty-state"><strong>Không tra cứu được</strong><br>${escapeHtml(error.message)}</div>`;
