@@ -1,7 +1,8 @@
 const cache = new Map();
 const orderPageCache = new Map();
-const ORDER_PAGE_CACHE_MS = 30000;
-const SEARCH_PAGE_CONCURRENCY = 8;
+const ORDER_PAGE_CACHE_MS = 45000;
+const SEARCH_PAGE_CONCURRENCY = 3;
+const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
@@ -261,15 +262,49 @@ function statusKey(value) {
   const s = normalizeSearch(value);
   if (/cancel|cancelled|canceled|huy|void|closed/.test(s)) return 'cancelled';
   if (/delivered|completed|done|giao thanh cong|da giao|received/.test(s)) return 'delivered';
-  if (/shipping|in transit|transit|delivering|dang giao|dang van chuyen|picked up|out for delivery/.test(s)) return 'shipping';
+  if (/shipping|in transit|transit|delivering|dang giao|dang van chuyen|picked up|out for delivery|shipped/.test(s)) return 'shipping';
+  if (/ready to ship|retry ship|processed|processing|confirmed|packed|cho lay hang|da xu ly|dang xu ly|xac nhan|cho xac nhan/.test(s)) return 'processing';
+  if (/pending|waiting|new|unconfirmed|cho xac nhan|moi tao/.test(s)) return 'pending';
+  if (/return|returned|hoan hang|tra hang/.test(s)) return 'returned';
+  if (/failed|delivery fail|giao that bai|khong giao duoc/.test(s)) return 'failed';
+  if (/refund|refunded|hoan tien/.test(s)) return 'refunded';
   return 'other';
 }
 function statusLabel(value) {
   const key = statusKey(value);
-  if (key === 'cancelled') return 'Đã hủy';
-  if (key === 'delivered') return 'Đã giao';
-  if (key === 'shipping') return 'Đang giao';
-  return String(value || 'Chưa rõ trạng thái');
+  const labels = {
+    cancelled: 'Đã hủy',
+    delivered: 'Đã giao',
+    shipping: 'Đang giao',
+    processing: 'Đang xử lý',
+    pending: 'Chờ xác nhận',
+    returned: 'Đã hoàn hàng',
+    failed: 'Giao thất bại',
+    refunded: 'Đã hoàn tiền'
+  };
+  if (labels[key]) return labels[key];
+  const raw = String(value || '').trim();
+  if (!raw) return 'Chưa rõ trạng thái';
+  const normalized = normalizeSearch(raw);
+  const exact = {
+    ready_to_ship: 'Chờ lấy hàng',
+    retry_ship: 'Chờ giao lại',
+    processed: 'Đã xử lý',
+    waiting_for_confirmation: 'Chờ xác nhận',
+    confirmed: 'Đã xác nhận',
+    packing: 'Đang đóng gói',
+    packed: 'Đã đóng gói',
+    shipped: 'Đã bàn giao vận chuyển',
+    in_transit: 'Đang vận chuyển',
+    out_for_delivery: 'Đang giao hàng',
+    delivery_failed: 'Giao hàng thất bại',
+    returned: 'Đã hoàn hàng',
+    refunded: 'Đã hoàn tiền',
+    cancelled: 'Đã hủy'
+  };
+  const token = raw.toLowerCase().replace(/[ -]+/g, '_');
+  if (exact[token]) return exact[token];
+  return raw.replace(/_/g, ' ').replace(/\b[a-z]/g, letter => letter.toUpperCase());
 }
 
 async function fetchOrdersPage(config, env, page, scope = 'hot') {
@@ -286,17 +321,36 @@ async function fetchOrdersPage(config, env, page, scope = 'hot') {
   url.searchParams.set('limit', '100');
 
   let response;
-  try {
-    response = await fetch(url, { headers: config.headers, signal: AbortSignal.timeout(15000) });
-  } catch (error) {
-    if (error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw new Error('Sapo phản hồi quá chậm (hết 15 giây). Thử lại sau.');
-    throw new Error('Không kết nối được Sapo API. Kiểm tra mạng hoặc cấu hình xác thực.');
+  let lastStatus = 0;
+  for (let attempt = 0; attempt < SAPO_RETRY_ATTEMPTS; attempt++) {
+    try {
+      response = await fetch(url, { headers: config.headers, signal: AbortSignal.timeout(20000) });
+    } catch (error) {
+      if (error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+        if (attempt + 1 < SAPO_RETRY_ATTEMPTS) { await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1))); continue; }
+        throw new Error('Sapo phản hồi quá chậm sau 3 lần thử. Hãy thử lại.');
+      }
+      throw new Error('Không kết nối được Sapo API. Kiểm tra mạng hoặc cấu hình xác thực.');
+    }
+    lastStatus = response.status;
+    if (response.ok) break;
+    if (response.status === 401 || response.status === 403) {
+      throw new Error('Phiên Sapo hết hạn hoặc bị từ chối (401/403). Mở Sapo trên Edge, tải lại danh sách đơn để đồng bộ token mới.');
+    }
+    const retryable = response.status === 429 || [500, 502, 503, 504].includes(response.status);
+    if (!retryable || attempt + 1 >= SAPO_RETRY_ATTEMPTS) {
+      const detail = response.status === 429 ? 'Sapo đang giới hạn yêu cầu (429). Hãy chờ một chút rồi thử lại.' :
+        response.status === 503 ? 'Sapo đang tạm quá tải hoặc bảo trì (503). Hệ thống đã thử lại 3 lần nhưng chưa thành công.' :
+        `Sapo API tạm thời gặp lỗi HTTP ${response.status}.`;
+      throw new Error(detail);
+    }
+    const retryAfter = Number(response.headers.get('retry-after'));
+    const delay = Number.isFinite(retryAfter) && retryAfter > 0
+      ? Math.min(3000, retryAfter * 1000)
+      : 300 * (2 ** attempt);
+    await new Promise(resolve => setTimeout(resolve, delay));
   }
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) throw new Error('Sapo từ chối xác thực (401/403). Mở Sapo trên Edge, tải lại danh sách đơn để extension bắt và đồng bộ token mới; nếu phiên đã hết hạn, hãy đăng nhập lại.');
-    const detail = response.status === 429 ? 'Sapo giới hạn số yêu cầu (429).' : `Sapo API trả lỗi HTTP ${response.status}.`;
-    throw new Error(detail);
-  }
+  if (!response || !response.ok) throw new Error(`Sapo API tạm thời không khả dụng (${lastStatus || 'network'}).`);
   const body = await response.text();
   if (!body.trim()) throw new Error('Sapo trả về nội dung rỗng. Kiểm tra token và phản hồi API.');
   let data;
