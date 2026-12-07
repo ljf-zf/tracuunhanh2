@@ -5,6 +5,10 @@ const statusEl = $('status');
 let searchTimer = null;
 let activeController = null;
 let lastQuery = '';
+let activeScope = 'hot';
+let scannerStream = null;
+let scannerFrame = 0;
+let barcodeDetector = null;
 const currentOrders = new Map();
 
 function setStatus(text = '', kind = '') {
@@ -34,20 +38,20 @@ function renderOrders(data) {
     const key = String(order.id || order.code);
     currentOrders.set(key, order);
     const carrierUnknown = !order.carrier || order.carrier === 'Chưa xác định';
+    const statusClass = order.statusKey === 'cancelled' ? 'cancelled' : order.statusKey === 'delivered' ? 'delivered' : order.statusKey === 'shipping' ? 'shipping' : 'other';
     const items = order.items && order.items.length
       ? order.items.map(item => `<div class="product-row"><div class="product-main"><div class="sku-line"><span class="product-sku">${item.sku ? escapeHtml(item.sku) : 'Chưa có SKU'}</span><span class="qty">× ${Number(item.quantity) || 0}</span></div><div class="product-name">${escapeHtml(item.name)}${item.variant ? ` · ${escapeHtml(item.variant)}` : ''}</div></div></div>`).join('')
       : `<div class="empty-products">API chưa trả về chi tiết sản phẩm cho đơn này.</div>`;
     return `<article class="order-card">
       <div class="order-top"><div><div class="order-code">${escapeHtml(order.code)}</div><div class="order-date">${escapeHtml(fmtDate(order.createdAt))}</div></div><span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(order.carrier || 'Chưa xác định')}</span></div>
+      <div class="order-status ${statusClass}">${escapeHtml(order.statusLabel || order.status || 'Chưa rõ trạng thái')}</div>
       ${order.trackingCode ? `<div class="tracking-code">Mã vận đơn: ${escapeHtml(order.trackingCode)}</div>` : ''}
       ${order.address ? `<div class="order-address">${escapeHtml(order.address)}</div>` : ''}
       ${items}
       <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">▦ In QR</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">▤ In vận đơn Sapo</button></div>
     </article>`;
   }).join('');
-  // Bắt đầu lấy trước PDF của toàn bộ đơn ngay khi kết quả vừa render.
-  // Giới hạn 2 yêu cầu đồng thời để tránh dồn lệnh vào Sapo.
-  for (const order of data.orders) prepareOriginalOrder(String(order.id || order.code));
+  // Chỉ chuẩn bị PDF khi người dùng sắp in một đơn; tránh gọi Sapo hàng loạt ở tab Tất cả.
 }
 
 async function updatePrinterStatus() {
@@ -267,7 +271,7 @@ async function search(query, { force = false } = {}) {
   $('results').innerHTML = `<div class="empty-state">Đang tìm các đơn mới nhất…</div>`;
   setStatus('Đang kết nối Sapo…');
   try {
-    const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { credentials:'same-origin', signal:activeController.signal });
+    const response = await fetch(`/api/search?q=${encodeURIComponent(query)}&scope=${encodeURIComponent(activeScope)}`, { credentials:'same-origin', signal:activeController.signal });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `Không tìm được đơn hàng (${response.status}).`);
     renderOrders(data);
@@ -282,6 +286,81 @@ async function search(query, { force = false } = {}) {
     $('search-button').textContent = 'Tra cứu';
   }
 }
+
+async function stopScanner() {
+  if (scannerFrame) cancelAnimationFrame(scannerFrame);
+  scannerFrame = 0;
+  if (scannerStream) scannerStream.getTracks().forEach(track => track.stop());
+  scannerStream = null;
+  const video = $('qr-video');
+  if (video) video.srcObject = null;
+  $('scanner-panel').classList.add('hidden');
+}
+async function scanFrame() {
+  const video = $('qr-video');
+  if (!barcodeDetector || !video || video.readyState < 2) {
+    scannerFrame = requestAnimationFrame(scanFrame);
+    return;
+  }
+  try {
+    const codes = await barcodeDetector.detect(video);
+    const found = codes.find(code => code.rawValue && String(code.rawValue).trim());
+    if (found) {
+      const value = String(found.rawValue).trim();
+      $('last4').value = value;
+      lastQuery = '';
+      await stopScanner();
+      search(value, { force:true });
+      return;
+    }
+  } catch (_) {}
+  scannerFrame = requestAnimationFrame(scanFrame);
+}
+async function startScanner() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setStatus('Trình duyệt không hỗ trợ camera. Hãy mở trang bằng HTTPS trên Edge/Chrome mới.', 'error');
+    return;
+  }
+  if (!('BarcodeDetector' in window)) {
+    setStatus('Trình duyệt này chưa hỗ trợ nhận diện QR trực tiếp. Hãy cập nhật Edge/Chrome mới nhất.', 'error');
+    return;
+  }
+  try {
+    barcodeDetector = new BarcodeDetector({ formats:['qr_code'] });
+    $('scanner-panel').classList.remove('hidden');
+    setStatus('Đang mở camera…');
+    scannerStream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ ideal:'environment' }, width:{ ideal:1280 }, height:{ ideal:720 } }, audio:false });
+    const video = $('qr-video');
+    video.srcObject = scannerStream;
+    await video.play();
+    setStatus('Đưa mã QR vào giữa khung hình để tự động tra cứu.');
+    scannerFrame = requestAnimationFrame(scanFrame);
+  } catch (error) {
+    await stopScanner();
+    setStatus(error.name === 'NotAllowedError' ? 'Chưa được cấp quyền camera. Hãy cho phép camera trong trình duyệt.' : 'Không mở được camera. Kiểm tra camera đang được ứng dụng khác sử dụng hay không.', 'error');
+  }
+}
+$('scan-button').addEventListener('click', startScanner);
+$('scanner-close').addEventListener('click', stopScanner);
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopScanner(); });
+document.querySelectorAll('[data-scope]').forEach(button => button.addEventListener('click', () => {
+  const scope = button.dataset.scope;
+  if (scope === activeScope) return;
+  activeScope = scope;
+  document.querySelectorAll('[data-scope]').forEach(tab => {
+    const selected = tab.dataset.scope === activeScope;
+    tab.classList.toggle('active', selected);
+    tab.setAttribute('aria-selected', String(selected));
+  });
+  lastQuery = '';
+  const query = $('last4').value.trim();
+  if (query.length >= 2) search(query, { force:true });
+  else {
+    resultsSection.classList.add('hidden');
+    setStatus(activeScope === 'all' ? 'Chế độ tất cả đơn hàng.' : 'Chế độ đơn hỏa tốc.');
+  }
+}));
+
 $('search-form').addEventListener('submit', event => { event.preventDefault(); search($('last4').value.trim(), { force:true }); });
 $('last4').addEventListener('input', event => {
   clearTimeout(searchTimer);
