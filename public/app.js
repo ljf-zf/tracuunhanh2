@@ -46,7 +46,6 @@ function renderOrders(data) {
       <div class="order-top"><div><div class="order-code">${escapeHtml(order.code)}</div><div class="order-date">${escapeHtml(fmtDate(order.createdAt))}</div></div><span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(order.carrier || 'Chưa xác định')}</span></div>
       <div class="order-status ${statusClass}">${escapeHtml(order.statusLabel || order.status || 'Chưa rõ trạng thái')}</div>
       ${order.trackingCode ? `<div class="tracking-code">Mã vận đơn: ${escapeHtml(order.trackingCode)}</div>` : ''}
-      ${order.address ? `<div class="order-address">${escapeHtml(order.address)}</div>` : ''}
       ${items}
       <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">▦ In QR</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">▤ In vận đơn Sapo</button></div>
     </article>`;
@@ -62,11 +61,20 @@ async function updatePrinterStatus() {
     const connected = response.ok && Boolean(data.connected);
     const bridgeConnected = response.ok && Boolean(data.bridgeConnected);
     const version = String(data.agentVersion || '');
-    indicator.className = `printer-status ${connected && bridgeConnected ? 'online' : 'offline'}`;
-    indicator.innerHTML = `<span class="printer-dot"></span>${connected ? 'Máy in đã kết nối' : 'Máy in chưa kết nối'}${version ? ' · Agent v' + version : ''} · ${bridgeConnected ? 'Sapo Bridge đã kết nối' : 'Sapo Bridge chưa kết nối'}`;
+    indicator.className = 'printer-status';
+    const agentDot = indicator.querySelector('.printer-agent-dot');
+    const bridgeDot = indicator.querySelector('.printer-bridge-dot');
+    agentDot.classList.toggle('connected', connected);
+    agentDot.classList.toggle('disconnected', !connected);
+    bridgeDot.classList.toggle('connected', bridgeConnected);
+    bridgeDot.classList.toggle('disconnected', !bridgeConnected);
+    agentDot.title = connected ? `Máy in đã kết nối${version ? ' · Agent v' + version : ''}` : 'Máy in chưa kết nối';
+    bridgeDot.title = bridgeConnected ? 'Sapo Bridge đã kết nối' : 'Sapo Bridge chưa kết nối';
+    indicator.setAttribute('aria-label', `${agentDot.title}; ${bridgeDot.title}`);
   } catch (_) {
-    indicator.className = 'printer-status offline';
-    indicator.innerHTML = '<span class="printer-dot"></span>Không kiểm tra được kết nối máy in';
+    indicator.className = 'printer-status';
+    for (const dot of indicator.querySelectorAll('.printer-dot')) { dot.classList.remove('connected'); dot.classList.add('disconnected'); }
+    indicator.setAttribute('aria-label', 'Không kiểm tra được trạng thái kết nối');
   }
 }
 
@@ -282,8 +290,6 @@ async function search(query, { force = false } = {}) {
       setStatus(error.message, 'error');
     }
   } finally {
-    $('search-button').disabled = false;
-    $('search-button').textContent = 'Tra cứu';
   }
 }
 
