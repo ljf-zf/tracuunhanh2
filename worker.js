@@ -1,4 +1,8 @@
 const cache = new Map();
+const orderPageCache = new Map();
+const orderPageInflight = new Map();
+const ORDER_PAGE_CACHE_MS = 30000;
+const SEARCH_PAGE_CONCURRENCY = 8;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
@@ -304,6 +308,28 @@ async function fetchOrdersPage(config, env, page, scope = 'hot') {
   return { orders, total };
 }
 
+async function fetchCachedOrdersPage(config, env, page, scope) {
+  const connectionKey = String(config.query?.connectionIds || env.SAPO_CONNECTION_IDS || '');
+  const key = `${scope}:${connectionKey}:${page}`;
+  const now = Date.now();
+  const cached = orderPageCache.get(key);
+  if (cached && cached.expires > now) return cached.value;
+  if (orderPageInflight.has(key)) return orderPageInflight.get(key);
+
+  const pending = fetchOrdersPage(config, env, page, scope).then(value => {
+    orderPageCache.set(key, { expires: Date.now() + ORDER_PAGE_CACHE_MS, value });
+    if (orderPageCache.size > 120) {
+      for (const [cacheKey, entry] of orderPageCache) {
+        if (entry.expires <= Date.now()) orderPageCache.delete(cacheKey);
+      }
+      while (orderPageCache.size > 120) orderPageCache.delete(orderPageCache.keys().next().value);
+    }
+    return value;
+  }).finally(() => orderPageInflight.delete(key));
+  orderPageInflight.set(key, pending);
+  return pending;
+}
+
 async function configHealth(env) {
   const synced = await readSyncedAuth(env);
   const config = await getSapoConfig(env).catch(() => null);
@@ -399,6 +425,8 @@ async function syncSapoAuth(request, env) {
   try {
     await env.SAPO_AUTH_KV.put(AUTH_KV_KEY, JSON.stringify(record), { expirationTtl: AUTH_KV_TTL_SECONDS });
     cache.clear();
+    orderPageCache.clear();
+    orderPageInflight.clear();
   } catch (_) {
     return json({ ok: false, error: 'Không thể lưu token vào Cloudflare KV. Kiểm tra quyền ghi của binding SAPO_AUTH_KV.' }, 500);
   }
@@ -430,15 +458,22 @@ async function searchOrders(request, env) {
       return json({ error: authError?.message || 'Chưa có token Sapo hợp lệ.', hint: '/api/health/config' }, 503);
     }
     const maxPages = Math.max(1, Math.min(MAX_PAGES_HARD_LIMIT, Number(env.MAX_PAGES || MAX_PAGES_DEFAULT)));
-    const first = await fetchOrdersPage(config, env, 1, scope);
+    const first = await fetchCachedOrdersPage(config, env, 1, scope);
     const all = [...first.orders];
     let reachedEnd = first.orders.length === 0 || (first.total > 0 && all.length >= first.total) || first.orders.length < 100;
     const targetPages = first.total > 0 ? Math.min(maxPages, Math.ceil(first.total / 100)) : maxPages;
-    // Fetch in small concurrent batches to scan substantially deeper without a long serial wait.
-    for (let startPage = 2; !reachedEnd && startPage <= targetPages; startPage += 5) {
-      const pageNumbers = Array.from({ length: Math.min(5, targetPages - startPage + 1) }, (_, index) => startPage + index);
-      const batch = await Promise.all(pageNumbers.map(page => fetchOrdersPage(config, env, page, scope)));
-      for (const result of batch) {
+
+    // Fan out bounded page requests instead of waiting for multiple serial batches.
+    // Page cache is shared across different keywords, so changing the search term
+    // reuses the same recent Sapo pages for 30 seconds.
+    for (let startPage = 2; !reachedEnd && startPage <= targetPages; startPage += SEARCH_PAGE_CONCURRENCY) {
+      const pageNumbers = Array.from(
+        { length: Math.min(SEARCH_PAGE_CONCURRENCY, targetPages - startPage + 1) },
+        (_, index) => startPage + index
+      );
+      const batch = await Promise.all(pageNumbers.map(page => fetchCachedOrdersPage(config, env, page, scope)));
+      for (let index = 0; index < batch.length; index++) {
+        const result = batch[index];
         if (!result.orders.length) { reachedEnd = true; break; }
         all.push(...result.orders);
         if (first.total > 0 && all.length >= first.total) { reachedEnd = true; break; }
