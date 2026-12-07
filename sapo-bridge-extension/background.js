@@ -2,9 +2,70 @@ let bridgeSocket = null;
 let reconnectTimer = null;
 let pingTimer = null;
 let connecting = false;
+let pendingAuthSync = null;
+let authSyncTimer = null;
+let lastAuthSyncFingerprint = '';
+let authSyncRunning = false;
 
 async function getConfig() {
-  return await chrome.storage.local.get(['workerUrl', 'bridgeToken']);
+  return await chrome.storage.local.get(['workerUrl', 'bridgeToken', 'syncSecret']);
+}
+function queueSapoAuthSync(auth) {
+  if (!auth || (!auth.authorization && !auth.xMarketToken)) return;
+  pendingAuthSync = auth;
+  if (authSyncTimer) return;
+  authSyncTimer = setTimeout(flushSapoAuthSync, 500);
+}
+async function flushSapoAuthSync() {
+  clearTimeout(authSyncTimer);
+  authSyncTimer = null;
+  if (authSyncRunning || !pendingAuthSync) return;
+  authSyncRunning = true;
+  const auth = pendingAuthSync;
+  pendingAuthSync = null;
+  try {
+    const config = await getConfig();
+    const workerUrl = String(config.workerUrl || '').trim().replace(/\/+$/, '');
+    const syncSecret = String(config.syncSecret || '').trim();
+    if (!workerUrl || !syncSecret) {
+      console.info('[Sapo Print Bridge] Chưa cấu hình SAPO_SYNC_SECRET; bỏ qua tự đồng bộ phiên.');
+      return;
+    }
+    const fingerprint = [
+      String(auth.authorization || '').slice(-32),
+      String(auth.xMarketToken || '').slice(-32),
+      String(auth.xMarketAccountId || ''),
+      String(auth.connectionIds || ''),
+      String(auth.channelType || '')
+    ].join('|');
+    if (fingerprint === lastAuthSyncFingerprint) return;
+    const response = await fetch(`${workerUrl}/api/sync-sapo-auth`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Sapo-Sync-Key': syncSecret },
+      body: JSON.stringify({
+        authorization: String(auth.authorization || ''),
+        xMarketToken: String(auth.xMarketToken || ''),
+        xMarketAccountId: String(auth.xMarketAccountId || ''),
+        connectionIds: String(auth.connectionIds || ''),
+        channelType: String(auth.channelType || ''),
+        sortBy: String(auth.sortBy || ''),
+        orderBy: String(auth.orderBy || ''),
+        capturedAt: Date.now()
+      })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.ok) {
+      console.warn('[Sapo Print Bridge] Không đồng bộ được phiên Sapo:', result.error || response.status);
+    } else {
+      lastAuthSyncFingerprint = fingerprint;
+      console.info('[Sapo Print Bridge] Đã tự đồng bộ phiên Sapo lên Worker.');
+    }
+  } catch (error) {
+    console.warn('[Sapo Print Bridge] Lỗi tự đồng bộ phiên Sapo:', error.message);
+  } finally {
+    authSyncRunning = false;
+    if (pendingAuthSync && !authSyncTimer) authSyncTimer = setTimeout(flushSapoAuthSync, 300);
+  }
 }
 function scheduleReconnect() {
   if (reconnectTimer) return;
@@ -82,15 +143,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       chrome.storage.local.set({
         sapoTabId: sender.tab?.id || 0, sapoFrameId: sender.frameId || 0,
         sapoClientId: String(message.context?.clientId || ''),
-        sapoAccountId: String(message.context?.accountId || '')
+        sapoAccountId: String(message.context?.accountId || ''),
+        sapoConnectionIds: String(message.context?.connectionIds || ''),
+        sapoChannelType: String(message.context?.channelType || ''),
+        sapoSortBy: String(message.context?.sortBy || ''),
+        sapoOrderBy: String(message.context?.orderBy || '')
       });
     }
   }
   if (message?.type === 'GET_SAPO_CONTEXT') {
-    chrome.storage.local.get(['sapoClientId', 'sapoAccountId'], value => sendResponse({
-      clientId: value.sapoClientId || '', accountId: value.sapoAccountId || ''
+    chrome.storage.local.get(['sapoClientId', 'sapoAccountId', 'sapoConnectionIds', 'sapoChannelType', 'sapoSortBy', 'sapoOrderBy'], value => sendResponse({
+      clientId: value.sapoClientId || '',
+      accountId: value.sapoAccountId || '',
+      connectionIds: value.sapoConnectionIds || '',
+      channelType: value.sapoChannelType || '',
+      sortBy: value.sapoSortBy || '',
+      orderBy: value.sapoOrderBy || ''
     }));
     return true;
+  }
+  if (message?.type === 'SAPO_AUTH_CAPTURE') {
+    if (!/mysapogo\.com|market-place\.sapoapps\.vn/i.test(sender.url || sender.tab?.url || '')) return;
+    queueSapoAuthSync(message.auth);
   }
   if (message?.type === 'SAPO_PRINT_EVENT') {
     if (!/mysapogo\.com|market-place\.sapoapps\.vn/i.test(sender.url || sender.tab?.url || '')) return;

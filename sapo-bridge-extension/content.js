@@ -9,6 +9,9 @@
     if (event.data.context) {
       chrome.runtime.sendMessage({ type: 'SAPO_CONTEXT', context: event.data.context }).catch(() => {});
     }
+    if (event.data.auth) {
+      chrome.runtime.sendMessage({ type: 'SAPO_AUTH_CAPTURE', auth: event.data.auth }).catch(() => {});
+    }
     if (event.data.event) {
       const payload = event.data.event;
       if (payload.type === 'PRINT_ORDER' && payload.status === 'SUCCESS') {

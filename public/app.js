@@ -4,6 +4,8 @@ const resultsSection = $('results-section');
 const statusEl = $('status');
 let searchTimer = null;
 let activeController = null;
+let activeSearchRun = 0;
+const originalPrefetchStarted = new Set();
 let lastQuery = '';
 let activeScope = 'hot';
 let scannerStream = null;
@@ -27,11 +29,14 @@ function fmtDate(value) {
 function renderOrders(data) {
   $('result-count').textContent = `${data.count} đơn`;
   $('result-subtitle').textContent = `Từ khóa “${data.query || ''}” · Đã kiểm tra ${data.scanned} đơn`;
+  $('partial-warning').textContent = data.partialReason || 'Đã chạm giới hạn số trang kiểm tra; kết quả có thể chưa bao gồm đơn cũ hơn.';
   $('partial-warning').classList.toggle('hidden', !data.partial);
   const results = $('results');
   currentOrders.clear();
   if (!data.orders.length) {
-    results.innerHTML = `<div class="empty-state"><div class="empty-icon">⌕</div><strong>Chưa tìm thấy đơn phù hợp</strong><br>Thử mã đơn, mã vận đơn hoặc một đoạn địa chỉ có trong dữ liệu Sapo.</div>`;
+    results.innerHTML = data.hasMore
+      ? `<div class="empty-state"><div class="empty-icon">⌕</div><strong>Đang tìm sâu hơn trong lịch sử…</strong><br>Đã quét ${Number(data.scanned) || 0} đơn. Hệ thống đang tiếp tục tìm các đơn cũ hơn.</div>`
+      : `<div class="empty-state"><div class="empty-icon">⌕</div><strong>Chưa tìm thấy đơn phù hợp</strong><br>Đã kiểm tra ${Number(data.scanned) || 0} đơn. Thử mã đơn hoặc mã vận đơn khác.</div>`;
     return;
   }
   results.innerHTML = data.orders.map(order => {
@@ -50,7 +55,33 @@ function renderOrders(data) {
       <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">▦ In QR</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">▤ In vận đơn Sapo</button></div>
     </article>`;
   }).join('');
-  // Chỉ chuẩn bị PDF khi người dùng sắp in một đơn; tránh gọi Sapo hàng loạt ở tab Tất cả.
+  // Warm the first visible Sapo PDF while the operator reviews the result.
+  prewarmVisibleOriginal();
+}
+
+function prewarmVisibleOriginal() {
+  const firstCard = $('results').querySelector('.order-card');
+  if (!firstCard) return;
+  const button = firstCard.querySelector('[data-print-original]');
+  if (!button) return;
+  const key = String(button.dataset.printOriginal || '');
+  if (!key || originalPrefetchStarted.has(key) || originalPreparePromises.has(key)) return;
+  originalPrefetchStarted.add(key);
+  const start = () => prepareOriginalOrder(key).finally(() => {
+    // Keep a successful preparation in the Promise map; retry a failed one on next manual click.
+    if (!originalPreparePromises.has(key)) originalPrefetchStarted.delete(key);
+  });
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        start();
+      }
+    }, { rootMargin: '160px 0px', threshold: 0.01 });
+    observer.observe(firstCard);
+  } else {
+    setTimeout(start, 250);
+  }
 }
 
 async function updatePrinterStatus() {
@@ -248,7 +279,15 @@ async function printOriginalOrder(orderKey, button) {
   setStatus(`Đang tìm PDF vận đơn gốc của ${order.code}…`);
   try {
     const preparing = originalPreparePromises.get(String(orderKey));
-    if (preparing) await preparing;
+    if (preparing) {
+      const prepared = await preparing;
+      if (!prepared) {
+        // Pre-warm can time out while the Sapo notification is still arriving.
+        // Fall through to the direct route: Print Broker checks its PDF cache first
+        // and can dispatch a late-arriving PDF without making the operator click twice.
+        setStatus('Đang hoàn tất lấy vận đơn từ Sapo…');
+      }
+    }
     const response = await fetch('/api/print-original', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
@@ -271,23 +310,88 @@ async function search(query, { force = false } = {}) {
   if (query.length < 2) { setStatus('Nhập ít nhất 2 ký tự để tra cứu.', 'error'); return; }
   if (!force && query === lastQuery) return;
   lastQuery = query;
+  const runId = ++activeSearchRun;
   if (activeController) activeController.abort();
   activeController = new AbortController();
+  const signal = activeController.signal;
   resultsSection.classList.remove('hidden');
   $('results').innerHTML = `<div class="empty-state">Đang tìm các đơn mới nhất…</div>`;
   setStatus('Đang kết nối Sapo…');
+
+  const merged = new Map();
+  let scanned = 0;
+  let nextPage = 1;
+  let finalData = null;
   try {
-    const response = await fetch(`/api/search?q=${encodeURIComponent(query)}&scope=${encodeURIComponent(activeScope)}`, { credentials:'same-origin', signal:activeController.signal });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `Không tìm được đơn hàng (${response.status}).`);
-    renderOrders(data);
-    setStatus(data.cached ? 'Kết quả vừa được lưu tạm trong thời gian ngắn.' : 'Đã cập nhật từ Sapo.');
+    while (nextPage && !signal.aborted && runId === activeSearchRun) {
+      const params = new URLSearchParams({
+        q: query,
+        scope: activeScope,
+        startPage: String(nextPage),
+        batchSize: nextPage === 1 ? '1' : '3'
+      });
+      const requestStarted = performance.now();
+      const response = await fetch(`/api/search?${params.toString()}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal
+      });
+      const raw = await response.text();
+      let data = {};
+      try { data = raw ? JSON.parse(raw) : {}; }
+      catch (_) { throw new Error(`Worker trả phản hồi không phải JSON (HTTP ${response.status}).`); }
+      if (!response.ok) {
+        if (response.status === 503 && data.code === 'SAPO_AUTH_REQUIRED') {
+          throw new Error('Chưa có phiên Sapo hợp lệ trên Worker. Hãy mở Sapo trên Edge và tải lại trang; Sapo Print Bridge sẽ tự đồng bộ token khi đã bật đồng bộ xác thực.');
+        }
+        throw new Error(data.error || `Không tìm được đơn hàng (HTTP ${response.status}).`);
+      }
+      if (runId !== activeSearchRun || signal.aborted) return;
+      scanned += Number(data.scanned) || 0;
+      for (const order of (data.orders || [])) {
+        const key = String(order.id || order.code);
+        merged.set(key, order);
+      }
+      finalData = data;
+      const orders = [...merged.values()].sort((a, b) => (Number(b.createdTs) || 0) - (Number(a.createdTs) || 0));
+      const view = {
+        ...data,
+        query,
+        orders,
+        count: orders.length,
+        scanned,
+        hasMore: Boolean(data.nextPage),
+        partial: Boolean(data.partial && !data.nextPage)
+      };
+      renderOrders(view);
+      nextPage = data.nextPage || null;
+      if (nextPage) {
+        const elapsed = ((performance.now() - requestStarted) / 1000).toFixed(1);
+        setStatus(orders.length
+          ? `Đã tìm thấy ${orders.length} đơn · đang quét sâu hơn (${scanned} đơn, ${elapsed}s lượt vừa rồi)…`
+          : `Đang tìm trong lịch sử cũ hơn · đã quét ${scanned} đơn…`);
+      }
+    }
+    if (runId !== activeSearchRun || signal.aborted) return;
+    const finalOrders = [...merged.values()].sort((a, b) => (Number(b.createdTs) || 0) - (Number(a.createdTs) || 0));
+    const partial = Boolean(finalData?.partial);
+    renderOrders({
+      ...(finalData || {}),
+      query,
+      orders: finalOrders,
+      count: finalOrders.length,
+      scanned,
+      hasMore: false,
+      partial
+    });
+    setStatus(partial
+      ? `Đã tìm ${finalOrders.length} đơn trong ${scanned} đơn; đã chạm giới hạn lịch sử.`
+      : `Đã cập nhật từ Sapo · ${scanned} đơn đã kiểm tra.`);
   } catch (error) {
-    if (error.name !== 'AbortError') {
+    if (error.name !== 'AbortError' && runId === activeSearchRun) {
       $('results').innerHTML = `<div class="empty-state"><strong>Không tra cứu được</strong><br>${escapeHtml(error.message)}</div>`;
       setStatus(error.message, 'error');
     }
-  } finally {
   }
 }
 

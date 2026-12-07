@@ -1,6 +1,6 @@
 {
   "name": "sapo-direct-print-agent",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "private": true,
   "description": "Windows Print Agent for Sapo bills, original labels and inviettelpost A6 QR printing",
   "main": "agent.js",

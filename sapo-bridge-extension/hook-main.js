@@ -6,11 +6,38 @@
   const authHeaders = {};
   let lastClientId = '';
   let lastAccountId = '';
+  let lastOrderQuery = {};
 
+  function publishState() {
+    const authorization = String(authHeaders.authorization || '');
+    const xMarketToken = String(authHeaders['x-market-token'] || '');
+    const xMarketAccountId = String(lastAccountId || accountIdFromHeader() || '');
+    const hasAuth = Boolean(authorization || xMarketToken);
+    const payload = {
+      source: MARK,
+      context: {
+        clientId: lastClientId,
+        accountId: xMarketAccountId,
+        ...lastOrderQuery
+      }
+    };
+    if (hasAuth) {
+      payload.auth = {
+        authorization,
+        xMarketToken,
+        xMarketAccountId,
+        connectionIds: String(lastOrderQuery.connectionIds || ''),
+        channelType: String(lastOrderQuery.channelType || ''),
+        sortBy: String(lastOrderQuery.sortBy || ''),
+        orderBy: String(lastOrderQuery.orderBy || '')
+      };
+    }
+    window.postMessage(payload, location.origin);
+  }
   function captureHeaders(headers) {
     try {
       if (headers instanceof Headers) headers.forEach((v,k) => {
-        if (/^(authorization|x-market-token|x-market-account-id)$/i.test(k)) authHeaders[k] = v;
+        if (/^(authorization|x-market-token|x-market-account-id)$/i.test(k)) authHeaders[k.toLowerCase()] = v;
       });
       else if (Array.isArray(headers)) headers.forEach(([k,v]) => {
         if (/^(authorization|x-market-token|x-market-account-id)$/i.test(k)) authHeaders[k.toLowerCase()] = String(v);
@@ -18,6 +45,7 @@
       else if (headers && typeof headers === 'object') Object.entries(headers).forEach(([k,v]) => {
         if (/^(authorization|x-market-token|x-market-account-id)$/i.test(k)) authHeaders[k.toLowerCase()] = String(v);
       });
+      publishState();
     } catch (_) {}
   }
   function captureUrl(url) {
@@ -26,7 +54,15 @@
       if (u.pathname === '/v2/orders/print') {
         lastClientId = u.searchParams.get('clientId') || lastClientId;
         lastAccountId = u.searchParams.get('accountId') || lastAccountId;
-        window.postMessage({ source: MARK, context: { clientId: lastClientId, accountId: lastAccountId } }, location.origin);
+        publishState();
+      } else if (u.pathname === '/v2/orders') {
+        const query = {};
+        for (const key of ['connectionIds','channelType','sortBy','orderBy']) {
+          const value = u.searchParams.get(key);
+          if (value !== null) query[key] = value;
+        }
+        lastOrderQuery = { ...lastOrderQuery, ...query };
+        publishState();
       }
     } catch (_) {}
   }
@@ -92,6 +128,7 @@
   };
   XHR.prototype.setRequestHeader = function(name, value) {
     if (/^(authorization|x-market-token|x-market-account-id)$/i.test(String(name))) authHeaders[String(name).toLowerCase()] = String(value);
+    publishState();
     return originalSetHeader.call(this, name, value);
   };
   XHR.prototype.send = function(...args) {
@@ -104,8 +141,10 @@
   };
   const originalFetch = window.fetch;
   window.fetch = async function(...args) {
+    const request = args[0] instanceof Request ? args[0] : null;
     const url = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
     captureUrl(url);
+    if (request) captureHeaders(request.headers);
     captureHeaders(args[1]?.headers);
     const response = await originalFetch.apply(this, args);
     try { if (/notification\/\?EIO=4/.test(url)) response.clone().text().then(publish).catch(() => {}); } catch (_) {}
@@ -117,6 +156,12 @@
     if (event.data.restoreContext) {
       lastClientId = String(event.data.restoreContext.clientId || lastClientId);
       lastAccountId = String(event.data.restoreContext.accountId || lastAccountId);
+      lastOrderQuery = {
+        connectionIds: String(event.data.restoreContext.connectionIds || lastOrderQuery.connectionIds || ''),
+        channelType: String(event.data.restoreContext.channelType || lastOrderQuery.channelType || ''),
+        sortBy: String(event.data.restoreContext.sortBy || lastOrderQuery.sortBy || ''),
+        orderBy: String(event.data.restoreContext.orderBy || lastOrderQuery.orderBy || '')
+      };
       return;
     }
     const command = event.data.command || {};
