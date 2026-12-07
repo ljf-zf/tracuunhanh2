@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Sapo Print Bridge",
-  "version": "1.0.0",
-  "description": "Chuyển sự kiện PRINT_ORDER và PDF vận đơn gốc từ phiên Sapo tới Tra cứu nhanh.",
+  "version": "1.1.0",
+  "description": "Chuyển PDF vận đơn và tự đồng bộ phiên xác thực Sapo tới Tra cứu nhanh.",
   "permissions": [
     "storage",
     "webNavigation"
