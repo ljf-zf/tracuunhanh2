@@ -573,15 +573,22 @@ async function searchOrders(request, env) {
     const targetPages = first.total > 0 ? Math.min(maxPages, Math.ceil(first.total / 100)) : maxPages;
     let exactFound = exactIdentifier && first.orders.some(order => orderHasExactCode(order, normalizedQuery));
 
+    let failedPage = null;
     if (!reachedEnd && !exactFound) {
       const fromPage = startPage + 1;
       const toPage = Math.min(targetPages, startPage + batchSize - 1);
       if (fromPage <= toPage) {
         const pageNumbers = Array.from({ length: toPage - fromPage + 1 }, (_, i) => fromPage + i);
-        const batch = await Promise.all(pageNumbers.map(page => fetchCachedOrdersPage(config, env, page, scope, request.signal)));
+        const batch = await Promise.allSettled(pageNumbers.map(page => fetchCachedOrdersPage(config, env, page, scope, request.signal)));
         for (let i = 0; i < batch.length; i++) {
-          const result = batch[i];
           const page = pageNumbers[i];
+          const settled = batch[i];
+          if (settled.status === 'rejected') {
+            if (request.signal?.aborted || settled.reason?.name === 'AbortError') throw settled.reason;
+            failedPage = page;
+            break;
+          }
+          const result = settled.value;
           pageResults.push({ page, result });
           if (result.orders.length) all.push(...result.orders);
           if (result.orders.length < 100 || (first.total > 0 && page * 100 >= first.total)) reachedEnd = true;
@@ -600,7 +607,9 @@ async function searchOrders(request, env) {
     const definitiveExact = exactIdentifier && exactFound;
     const lastScannedPage = pageResults.at(-1)?.page || startPage;
     const hitLimit = !reachedEnd && !definitiveExact && lastScannedPage >= maxPages;
-    const nextPage = !reachedEnd && !definitiveExact && lastScannedPage < maxPages ? lastScannedPage + 1 : null;
+    // If an older page fails after a successful first page, preserve the matches
+    // already found instead of throwing away the entire search result with a 502.
+    const nextPage = !failedPage && !reachedEnd && !definitiveExact && lastScannedPage < maxPages ? lastScannedPage + 1 : null;
     const data = {
       query,
       scope,
@@ -608,7 +617,9 @@ async function searchOrders(request, env) {
       orders: matches,
       scanned: all.length,
       scannedPages: pageResults.length,
-      partial: hitLimit,
+      partial: hitLimit || Boolean(failedPage),
+      partialReason: failedPage ? 'Sapo tạm thời lỗi khi tải trang lịch sử. Kết quả bên trên vẫn giữ các đơn đã tìm thấy; hãy tìm lại sau ít phút để bổ sung.' : (hitLimit ? 'Đã chạm giới hạn lịch sử có thể quét.' : ''),
+      failedPage,
       complete: !nextPage,
       hasMore: Boolean(nextPage),
       nextPage,
