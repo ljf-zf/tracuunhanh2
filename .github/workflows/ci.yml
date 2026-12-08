@@ -32,7 +32,8 @@ jobs:
         run: |
           npm install --prefix print-agent --omit=dev --no-audit --no-fund
           npm ls --prefix print-agent --depth=0
-          node -e "const p=require('./print-agent/package.json'); for (const d of Object.keys(p.dependencies)) require.resolve(d === 'pdfjs-dist' ? 'pdfjs-dist/legacy/build/pdf.mjs' : d, { paths: [require('node:path').resolve('print-agent')] });"
+          node -e "const path=require('node:path'); const base=path.resolve('print-agent/node_modules'); require(require.resolve('ws',{paths:[base]})); require(require.resolve('@napi-rs/canvas',{paths:[base]}));"
+          node --input-type=module -e "await import('./print-agent/node_modules/pdfjs-dist/legacy/build/pdf.mjs')"
       - name: Package Windows Print Agent
         run: zip -r sapo-print-agent.zip print-agent -x "print-agent/config.json" "print-agent/node_modules/*" "print-agent/package-lock.json"
       - name: Package Sapo Print Bridge Extension
