@@ -927,7 +927,7 @@ export class PrintBroker {
         const timer = setTimeout(() => {
           this.pendingPrepare.delete(requestId);
           resolve({ ok: false, prepared: false, error: 'Sapo chưa tạo PDF kịp thời. Có thể tiếp tục bấm in để thử lại.' });
-        }, 20000);
+        }, 45000);
         this.pendingPrepare.set(requestId, { requestId, orderId, orderCode, resolve, timer });
         try { bridge.send(JSON.stringify({ type: 'trigger-sapo-print', requestId, orderId, orderCode })); }
         catch (_) {
