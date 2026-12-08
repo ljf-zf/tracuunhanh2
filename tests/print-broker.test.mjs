@@ -150,6 +150,11 @@ test('Print Broker yêu cầu Bridge kích hoạt Sapo rồi chuyển PDF gốc 
   const makeSocket = role => ({
     attachment: { role, lastSeen: Date.now() },
     send(raw) {
+      if (role === 'agent' && raw instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(raw);
+        assert.equal(new TextDecoder().decode(bytes.slice(0, 5)), '%PDF-');
+        return;
+      }
       const message = JSON.parse(raw);
       if (role === 'bridge' && message.type === 'trigger-sapo-print') {
         setTimeout(() => broker.fetch(request('/event', {
@@ -160,7 +165,8 @@ test('Print Broker yêu cầu Bridge kích hoạt Sapo rồi chuyển PDF gốc 
           }] })
         })), 0);
       }
-      if (role === 'agent' && message.type === 'print-original') {
+      if (role === 'agent' && message.type === 'print-original-binary') {
+        assert.equal(message.pdfBytesLength, Buffer.byteLength('%PDF-1.7 test-pdf'));
         setTimeout(() => broker.webSocketMessage(agent, JSON.stringify({
           type: 'print-original-result', requestId: message.requestId, ok: true,
           message: 'PDF gốc đã gửi tới máy in', printerName: 'Xprinter'
