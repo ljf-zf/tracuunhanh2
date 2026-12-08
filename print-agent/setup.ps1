@@ -28,4 +28,12 @@ $json = $config | ConvertTo-Json
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($configPath, $json, $utf8NoBom)
 Write-Host "Da tao $configPath" -ForegroundColor Green
-Write-Host 'Tiep theo chay: npm install; npm start' -ForegroundColor Cyan
+Write-Host 'Dang cai day du thu vien in PDF (ws, @napi-rs/canvas, pdfjs-dist)...' -ForegroundColor Cyan
+Push-Location $here
+try {
+  & npm install --omit=dev --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { throw 'npm install that bai. Kiem tra ket noi Internet va thu chay lai.' }
+} finally {
+  Pop-Location
+}
+Write-Host 'Cai dat thanh cong. Bay gio chay run-agent.bat de khoi dong Print Agent.' -ForegroundColor Green

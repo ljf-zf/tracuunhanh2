@@ -66,27 +66,34 @@ function renderOrders(data) {
 }
 
 function prewarmVisibleOriginal() {
-  const firstCard = $('results').querySelector('.order-card');
-  if (!firstCard) return;
-  const button = firstCard.querySelector('[data-print-original]');
-  if (!button) return;
-  const key = String(button.dataset.printOriginal || '');
-  if (!key || originalPrefetchStarted.has(key) || originalPreparePromises.has(key)) return;
-  originalPrefetchStarted.add(key);
-  const start = () => prepareOriginalOrder(key).finally(() => {
-    // Keep a successful preparation in the Promise map; retry a failed one on next manual click.
-    if (!originalPreparePromises.has(key)) originalPrefetchStarted.delete(key);
-  });
+  // Warm the first two likely-to-be-printed orders while the operator reads the result.
+  // The shared queue limits this to two concurrent Sapo print-generation requests.
+  const cards = [...$('results').querySelectorAll('.order-card')].slice(0, 2);
+  if (!cards.length) return;
+  const startCard = card => {
+    const button = card.querySelector('[data-print-original]');
+    if (!button) return;
+    const key = String(button.dataset.printOriginal || '');
+    if (!key || originalPrefetchStarted.has(key) || originalPreparePromises.has(key)) return;
+    originalPrefetchStarted.add(key);
+    prepareOriginalOrder(key).finally(() => {
+      if (!originalPreparePromises.has(key)) originalPrefetchStarted.delete(key);
+    });
+  };
   if ('IntersectionObserver' in window) {
+    const waiting = new Set(cards);
     const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        observer.disconnect();
-        start();
+      for (const entry of entries) {
+        if (!entry.isIntersecting || !waiting.has(entry.target)) continue;
+        waiting.delete(entry.target);
+        startCard(entry.target);
+        observer.unobserve(entry.target);
       }
-    }, { rootMargin: '160px 0px', threshold: 0.01 });
-    observer.observe(firstCard);
+      if (!waiting.size) observer.disconnect();
+    }, { rootMargin: '650px 0px', threshold: 0.01 });
+    cards.forEach(card => observer.observe(card));
   } else {
-    setTimeout(start, 250);
+    cards.forEach((card, index) => setTimeout(() => startCard(card), 150 * index));
   }
 }
 

@@ -5,13 +5,17 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const WebSocket = require('ws');
+const { createCanvas, DOMMatrix, ImageData, Path2D } = require('@napi-rs/canvas');
+globalThis.DOMMatrix ||= DOMMatrix;
+globalThis.ImageData ||= ImageData;
+globalThis.Path2D ||= Path2D;
 // Original Sapo labels are rasterized to 599 x 800 px at 203 DPI for 75 x 100 mm stock.
 
 const ROOT = __dirname;
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 const PRINT_SCRIPT = path.join(ROOT, 'print.ps1');
 const QR_PRINT_SCRIPT = path.join(ROOT, 'print-qr.ps1');
-const VERSION = '2.3.1';
+const VERSION = '2.3.2';
 let socket = null;
 let reconnectTimer = null;
 let heartbeatTimer = null;
@@ -22,6 +26,10 @@ function log(message) {
   const stamp = new Date().toLocaleString('vi-VN');
   process.stdout.write(`[${stamp}] ${message}\n`);
 }
+
+// Preload PDF.js while the Agent is idle so the first print click avoids module startup cost.
+const pdfjsReady = import('pdfjs-dist/legacy/build/pdf.mjs');
+pdfjsReady.then(() => log('PDF renderer đã sẵn sàng.')).catch(error => log(`Không nạp được PDF renderer: ${error.message}`));
 
 function loadConfig() {
   if (!fs.existsSync(CONFIG_PATH)) {
@@ -115,19 +123,17 @@ function findSumatra() {
 
 async function runOriginalPdf(message) {
   const raw = String(message.pdfBase64 || '');
-  if (!raw || raw.length > 16 * 1024 * 1024) throw new Error('Dữ liệu PDF trống hoặc vượt giới hạn 12 MB.');
-  const pdf = Buffer.from(raw, 'base64');
+  const pdf = message.pdfBytes
+    ? Buffer.from(message.pdfBytes)
+    : Buffer.from(raw, 'base64');
+  if (!pdf.length || pdf.length > 12 * 1024 * 1024) throw new Error('Dữ liệu PDF trống hoặc vượt giới hạn 12 MB.');
   if (pdf.length < 8 || pdf.length > 12 * 1024 * 1024 || pdf.subarray(0, 5).toString('ascii') !== '%PDF-') {
     throw new Error('File nhận được không phải PDF hợp lệ.');
   }
 
   // Render the original Sapo PDF into a white 599 x 800 px label canvas at 203 DPI.
   // The image is printed through Windows GDI; SumatraPDF is intentionally bypassed.
-  const { createCanvas, DOMMatrix, ImageData, Path2D } = require('@napi-rs/canvas');
-  globalThis.DOMMatrix ||= DOMMatrix;
-  globalThis.ImageData ||= ImageData;
-  globalThis.Path2D ||= Path2D;
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const pdfjs = await pdfjsReady;
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(pdf),
     useSystemFonts: true,
@@ -323,10 +329,11 @@ async function handleOriginalPrint(message) {
   }
   busy = true;
   const code = String(message.orderCode || 'đơn hàng');
+  const startedAt = Date.now();
   log(`Nhận PDF vận đơn gốc Sapo ${code}.`);
   try {
     const result = await runOriginalPdf(message);
-    log(`Đã gửi PDF gốc ${code} đến máy in ${result.printerName}.`);
+    log(`Đã gửi PDF gốc ${code} đến máy in ${result.printerName} trong ${Date.now() - startedAt} ms.`);
     send({ type: 'print-original-result', requestId, ok: true, message: result.message, printerName: result.printerName });
   } catch (error) {
     log(`Lỗi in PDF gốc ${code}: ${error.message}`);
@@ -380,13 +387,34 @@ function connect() {
     clearInterval(heartbeatTimer);
     heartbeatTimer = setInterval(() => send({ type: 'ping', agentVersion: VERSION }), config.heartbeatSeconds * 1000);
   });
-  next.on('message', raw => {
+  let pendingOriginalBinary = null;
+  next.on('message', (raw, isBinary) => {
+    if (isBinary) {
+      const meta = pendingOriginalBinary;
+      pendingOriginalBinary = null;
+      if (!meta) {
+        log('Bỏ qua dữ liệu nhị phân không gắn với lệnh PDF.');
+        return;
+      }
+      const pdfBytes = Buffer.from(raw);
+      if (pdfBytes.length !== Number(meta.pdfBytesLength) ||
+          pdfBytes.length < 8 || pdfBytes.length > 12 * 1024 * 1024 ||
+          pdfBytes.subarray(0, 5).toString('ascii') !== '%PDF-') {
+        send({ type: 'print-original-result', requestId: meta.requestId, ok: false, error: 'Dữ liệu PDF nhị phân không hợp lệ.' });
+        return;
+      }
+      handleOriginalPrint({ ...meta, pdfBytes });
+      return;
+    }
     let message;
     try { message = JSON.parse(raw.toString('utf8')); } catch (_) { return; }
     if (message.type === 'connected') log(message.message || 'Kết nối đã sẵn sàng.');
     if (message.type === 'print') handlePrint(message);
     if (message.type === 'print-qr') handleQrPrint(message);
     if (message.type === 'print-original') handleOriginalPrint(message);
+    if (message.type === 'print-original-binary') {
+      pendingOriginalBinary = message;
+    }
   });
   next.on('close', (code, reason) => {
     clearInterval(heartbeatTimer);
