@@ -27,6 +27,10 @@ function log(message) {
   process.stdout.write(`[${stamp}] ${message}\n`);
 }
 
+// Preload PDF.js while the Agent is idle so the first print click avoids module startup cost.
+const pdfjsReady = import('pdfjs-dist/legacy/build/pdf.mjs');
+pdfjsReady.then(() => log('PDF renderer đã sẵn sàng.')).catch(error => log(`Không nạp được PDF renderer: ${error.message}`));
+
 function loadConfig() {
   if (!fs.existsSync(CONFIG_PATH)) {
     throw new Error('Chưa có config.json. Hãy sao chép config.example.json thành config.json và điền workerUrl, agentToken.');
