@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Run tests
@@ -28,8 +28,13 @@ jobs:
           node --check sapo-bridge-extension/popup.js
           node --check print-agent/agent.js
           node -e "JSON.parse(require('node:fs').readFileSync('sapo-bridge-extension/manifest.json', 'utf8'))"
+      - name: Install and verify Print Agent dependencies
+        run: |
+          npm install --prefix print-agent --omit=dev --no-audit --no-fund
+          npm ls --prefix print-agent --depth=0
+          node -e "const p=require('./print-agent/package.json'); for (const d of Object.keys(p.dependencies)) require.resolve(d === 'pdfjs-dist' ? 'pdfjs-dist/legacy/build/pdf.mjs' : d, { paths: [require('node:path').resolve('print-agent')] });"
       - name: Package Windows Print Agent
-        run: zip -r sapo-print-agent.zip print-agent -x "print-agent/config.json" "print-agent/node_modules/*"
+        run: zip -r sapo-print-agent.zip print-agent -x "print-agent/config.json" "print-agent/node_modules/*" "print-agent/package-lock.json"
       - name: Package Sapo Print Bridge Extension
         run: zip -r sapo-print-bridge-extension.zip sapo-bridge-extension
       - name: Upload Print Agent package
