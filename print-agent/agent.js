@@ -11,7 +11,7 @@ const ROOT = __dirname;
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 const PRINT_SCRIPT = path.join(ROOT, 'print.ps1');
 const QR_PRINT_SCRIPT = path.join(ROOT, 'print-qr.ps1');
-const VERSION = '2.3.1';
+const VERSION = '2.3.2';
 let socket = null;
 let reconnectTimer = null;
 let heartbeatTimer = null;
@@ -115,8 +115,10 @@ function findSumatra() {
 
 async function runOriginalPdf(message) {
   const raw = String(message.pdfBase64 || '');
-  if (!raw || raw.length > 16 * 1024 * 1024) throw new Error('Dữ liệu PDF trống hoặc vượt giới hạn 12 MB.');
-  const pdf = Buffer.from(raw, 'base64');
+  const pdf = message.pdfBytes
+    ? Buffer.from(message.pdfBytes)
+    : Buffer.from(raw, 'base64');
+  if (!pdf.length || pdf.length > 12 * 1024 * 1024) throw new Error('Dữ liệu PDF trống hoặc vượt giới hạn 12 MB.');
   if (pdf.length < 8 || pdf.length > 12 * 1024 * 1024 || pdf.subarray(0, 5).toString('ascii') !== '%PDF-') {
     throw new Error('File nhận được không phải PDF hợp lệ.');
   }
@@ -380,13 +382,34 @@ function connect() {
     clearInterval(heartbeatTimer);
     heartbeatTimer = setInterval(() => send({ type: 'ping', agentVersion: VERSION }), config.heartbeatSeconds * 1000);
   });
-  next.on('message', raw => {
+  let pendingOriginalBinary = null;
+  next.on('message', (raw, isBinary) => {
+    if (isBinary) {
+      const meta = pendingOriginalBinary;
+      pendingOriginalBinary = null;
+      if (!meta) {
+        log('Bỏ qua dữ liệu nhị phân không gắn với lệnh PDF.');
+        return;
+      }
+      const pdfBytes = Buffer.from(raw);
+      if (pdfBytes.length !== Number(meta.pdfBytesLength) ||
+          pdfBytes.length < 8 || pdfBytes.length > 12 * 1024 * 1024 ||
+          pdfBytes.subarray(0, 5).toString('ascii') !== '%PDF-') {
+        send({ type: 'print-original-result', requestId: meta.requestId, ok: false, error: 'Dữ liệu PDF nhị phân không hợp lệ.' });
+        return;
+      }
+      handleOriginalPrint({ ...meta, pdfBytes });
+      return;
+    }
     let message;
     try { message = JSON.parse(raw.toString('utf8')); } catch (_) { return; }
     if (message.type === 'connected') log(message.message || 'Kết nối đã sẵn sàng.');
     if (message.type === 'print') handlePrint(message);
     if (message.type === 'print-qr') handleQrPrint(message);
     if (message.type === 'print-original') handleOriginalPrint(message);
+    if (message.type === 'print-original-binary') {
+      pendingOriginalBinary = message;
+    }
   });
   next.on('close', (code, reason) => {
     clearInterval(heartbeatTimer);
