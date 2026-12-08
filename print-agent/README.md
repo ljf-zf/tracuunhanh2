@@ -8,4 +8,4 @@ Quick start:
 3. Run `run-agent.bat`. It automatically installs `ws`, `@napi-rs/canvas` and `pdfjs-dist` if missing, then starts the Agent.
 4. For silent startup, use `start-agent-hidden.vbs`.
 
-The agent uses Windows Print Spooler and the installed printer driver. It has no print queue. Keep the Agent running while you need to print. First startup may take longer while npm downloads the PDF renderer dependencies.
+The agent preloads the PDF renderer at startup and transfers original Sapo PDFs in binary WebSocket frames (no Base64 expansion). It auto-installs all required dependencies when launched with `run-agent.bat` or `start-agent-hidden.vbs`. It has no print queue. Keep the Agent running while you need to print. First startup may take longer while npm downloads the PDF renderer dependencies.
