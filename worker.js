@@ -6,7 +6,7 @@ const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.2.0';
+const WORKER_VERSION = '2.3.0';
 const AUTH_KV_KEY = 'sapo-auth-current';
 const AUTH_KV_TTL_SECONDS = 60 * 60 * 24 * 60;
 
@@ -1097,9 +1097,7 @@ export class PrintBroker {
     }
 
     const binary = cached.bytes;
-    let binaryString = '';
-    for (let i = 0; i < binary.length; i += 0x8000) binaryString += String.fromCharCode(...binary.subarray(i, i + 0x8000));
-    const pdfBase64 = btoa(binaryString);
+    const pdfBuffer = binary.buffer.slice(binary.byteOffset, binary.byteOffset + binary.byteLength);
     return await new Promise(resolve => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
@@ -1107,9 +1105,17 @@ export class PrintBroker {
       }, 45000);
       this.pending.set(requestId, { resolve, timer });
       try {
-        agent.send(JSON.stringify({ type: 'print-original', requestId, orderCode: record.orderCode || record.orderId, pdfBase64, fileName: `sapo-${record.orderCode || record.orderId}.pdf` }));
+        agent.send(JSON.stringify({
+          type: 'print-original-binary',
+          requestId,
+          orderCode: record.orderCode || record.orderId,
+          fileName: `sapo-${record.orderCode || record.orderId}.pdf`,
+          pdfBytesLength: binary.byteLength
+        }));
+        agent.send(pdfBuffer);
       } catch (_) {
-        clearTimeout(timer); this.pending.delete(requestId);
+        clearTimeout(timer);
+        this.pending.delete(requestId);
         resolve({ ok: false, error: 'Kết nối với Print Agent bị gián đoạn.' });
       }
     });
