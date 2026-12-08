@@ -4,7 +4,7 @@ See `../PRINT-AGENT-HUONG-DAN.md` for full setup.
 
 Quick start:
 1. Install Node.js 22+.
-2. Run `setup.ps1` in PowerShell to create `config.json`.
+2. Run `setup.ps1` in PowerShell to create `config.json` and install all required libraries.
 3. Run `run-agent.bat`. It automatically installs `ws`, `@napi-rs/canvas` and `pdfjs-dist` if missing, then starts the Agent.
 4. For silent startup, use `start-agent-hidden.vbs`.
 
