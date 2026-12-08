@@ -147,12 +147,14 @@ test('API in vận đơn gốc chuyển đúng orderId/orderCode tới Print Bro
 test('Print Broker yêu cầu Bridge kích hoạt Sapo rồi chuyển PDF gốc tới Agent', async () => {
   const store = new Map();
   let broker;
+  let binaryFrameReceived = false;
   const makeSocket = role => ({
     attachment: { role, lastSeen: Date.now() },
     send(raw) {
       if (role === 'agent' && raw instanceof ArrayBuffer) {
         const bytes = new Uint8Array(raw);
         assert.equal(new TextDecoder().decode(bytes.slice(0, 5)), '%PDF-');
+        binaryFrameReceived = true;
         return;
       }
       const message = JSON.parse(raw);
@@ -200,6 +202,7 @@ test('Print Broker yêu cầu Bridge kích hoạt Sapo rồi chuyển PDF gốc 
     assert.equal(response.status, 200);
     assert.equal(result.ok, true);
     assert.equal(result.printerName, 'Xprinter');
+    assert.equal(binaryFrameReceived, true);
   } finally { globalThis.fetch = originalFetch; }
 });
 
