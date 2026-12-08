@@ -5,6 +5,10 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const WebSocket = require('ws');
+const { createCanvas, DOMMatrix, ImageData, Path2D } = require('@napi-rs/canvas');
+globalThis.DOMMatrix ||= DOMMatrix;
+globalThis.ImageData ||= ImageData;
+globalThis.Path2D ||= Path2D;
 // Original Sapo labels are rasterized to 599 x 800 px at 203 DPI for 75 x 100 mm stock.
 
 const ROOT = __dirname;
@@ -125,11 +129,7 @@ async function runOriginalPdf(message) {
 
   // Render the original Sapo PDF into a white 599 x 800 px label canvas at 203 DPI.
   // The image is printed through Windows GDI; SumatraPDF is intentionally bypassed.
-  const { createCanvas, DOMMatrix, ImageData, Path2D } = require('@napi-rs/canvas');
-  globalThis.DOMMatrix ||= DOMMatrix;
-  globalThis.ImageData ||= ImageData;
-  globalThis.Path2D ||= Path2D;
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const pdfjs = await pdfjsReady;
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(pdf),
     useSystemFonts: true,
@@ -325,10 +325,11 @@ async function handleOriginalPrint(message) {
   }
   busy = true;
   const code = String(message.orderCode || 'đơn hàng');
+  const startedAt = Date.now();
   log(`Nhận PDF vận đơn gốc Sapo ${code}.`);
   try {
     const result = await runOriginalPdf(message);
-    log(`Đã gửi PDF gốc ${code} đến máy in ${result.printerName}.`);
+    log(`Đã gửi PDF gốc ${code} đến máy in ${result.printerName} trong ${Date.now() - startedAt} ms.`);
     send({ type: 'print-original-result', requestId, ok: true, message: result.message, printerName: result.printerName });
   } catch (error) {
     log(`Lỗi in PDF gốc ${code}: ${error.message}`);
