@@ -21,6 +21,9 @@ const currentOrders = new Map();
 const qrImageCache = new Map();
 const clientSearchCache = new Map();
 const CLIENT_SEARCH_CACHE_MS = 10000;
+const ascamStatusCache = new Map();
+const ASCAM_CACHE_MS = 15000;
+let ascamCheckRun = 0;
 let lastPrinterState = { connected: null, agentVersion: '', checkedAt: 0 };
 
 function createJobId(prefix, key) {
@@ -66,6 +69,7 @@ function renderOrders(data) {
           <div class="order-code-row">
             <div class="order-code">${escapeHtml(order.code)}</div>
             <span class="order-status ${statusClass}">${escapeHtml(order.statusLabel || order.status || 'Chưa rõ trạng thái')}</span>
+            <span class="pack-status hidden" data-pack-key="${escapeHtml(key)}"></span>
           </div>
           <div class="order-date">${escapeHtml(fmtDate(order.createdAt))}</div>
         </div>
@@ -78,6 +82,64 @@ function renderOrders(data) {
   }).join('');
   // Warm the first visible Sapo PDF while the operator reviews the result.
   prewarmVisibleOriginal();
+  checkAscamPackingStatus(data.orders);
+}
+
+
+function applyPackBadge(key, info) {
+  if (!info || !info.state) return;
+  const el = document.querySelector(`[data-pack-key="${CSS.escape(String(key))}"]`);
+  if (!el) return;
+  const label = info.state === 'packed' ? 'Đã gói' : info.state === 'packing' ? 'Đang gói' : 'Chưa gói';
+  el.textContent = label;
+  el.className = `pack-status ${info.state}`;
+  if (info.station || info.endedAt) {
+    const timeText = info.endedAt ? fmtDate(info.endedAt) : '';
+    el.title = [label, info.station, timeText].filter(Boolean).join(' · ');
+  }
+}
+
+async function checkAscamPackingStatus(orders) {
+  const list = Array.isArray(orders) ? orders.slice(0, 20) : [];
+  if (!list.length) return;
+  const runId = ++ascamCheckRun;
+  const now = Date.now();
+  const toFetch = [];
+  for (const order of list) {
+    const key = String(order.id || order.code);
+    const cacheKey = `${order.trackingCode || ''}|${order.code || ''}`;
+    const cached = ascamStatusCache.get(cacheKey);
+    if (cached && cached.expires > now) {
+      applyPackBadge(key, cached.info);
+    } else if (order.code || order.trackingCode) {
+      toFetch.push({ key, cacheKey, code: order.code || '', trackingCode: order.trackingCode || '' });
+    }
+  }
+  if (!toFetch.length) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch('/api/ascam/check', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ items: toFetch.map(({ key, code, trackingCode }) => ({ key, code, trackingCode })) }),
+      signal: controller.signal
+    });
+    if (!res.ok || runId !== ascamCheckRun) return;
+    const data = await res.json().catch(() => ({}));
+    if (!data.ok || !data.results || runId !== ascamCheckRun) return;
+    const exp = Date.now() + ASCAM_CACHE_MS;
+    for (const item of toFetch) {
+      const info = data.results[item.key];
+      if (!info) continue;
+      ascamStatusCache.set(item.cacheKey, { info, expires: exp });
+      applyPackBadge(item.key, info);
+    }
+  } catch (_) {
+    // Silent fallback when ASCAM or Print Agent is offline
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function prewarmVisibleOriginal() {

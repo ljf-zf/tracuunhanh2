@@ -6,7 +6,7 @@ const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.4.3';
+const WORKER_VERSION = '2.5.0';
 const AGENT_FRESH_MS = 90000;
 const AGENT_ACK_TIMEOUT_MS = 4500;
 const COMPLETED_JOB_TTL_MS = 5 * 60 * 1000;
@@ -934,6 +934,30 @@ async function printAgentStatus(env) {
   return env.PRINT_BROKER.get(id).fetch('https://print-broker/status');
 }
 
+async function handleAscamCheckRequest(request, env) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed.' }, 405);
+  if (!env.PRINT_BROKER) return json({ ok: false, offline: true }, 200);
+  let body;
+  try { body = await request.json(); } catch { return json({ ok: false, error: 'JSON không hợp lệ.' }, 400); }
+  const rawItems = Array.isArray(body?.items) ? body.items.slice(0, 25) : [];
+  const items = rawItems
+    .map(item => ({
+      key: String(item?.key || '').slice(0, 80),
+      code: String(item?.code || '').trim().slice(0, 80),
+      trackingCode: String(item?.trackingCode || '').trim().slice(0, 80)
+    }))
+    .filter(item => item.key && (item.code || item.trackingCode));
+  if (!items.length) return json({ ok: true, results: {} });
+  const id = env.PRINT_BROKER.idFromName('store-printer');
+  const broker = env.PRINT_BROKER.get(id);
+  const response = await broker.fetch('https://print-broker/ascam-check', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ items })
+  });
+  return new Response(response.body, { status: response.status, headers: response.headers });
+}
+
 export class PrintBroker {
   constructor(state, env) {
     this.state = state;
@@ -941,6 +965,7 @@ export class PrintBroker {
     this.pending = new Map();
     this.pendingOriginal = new Map();
     this.pendingPrepare = new Map();
+    this.pendingAscam = new Map();
     this.prefetchedPdfBytes = new Map();
     this.completedJobs = new Map();
     this.inFlightJobs = new Set();
@@ -1016,6 +1041,12 @@ export class PrintBroker {
         this.pending.delete(reqId);
         entry.resolve(payload);
       }
+    }
+    for (const [reqId, entry] of [...this.pendingAscam.entries()]) {
+      if (entry.socket !== socket) continue;
+      clearTimeout(entry.timer);
+      this.pendingAscam.delete(reqId);
+      entry.resolve({ ok: false, offline: true });
     }
   }
 
@@ -1135,6 +1166,31 @@ export class PrintBroker {
         agentFresh,
         busy: this.busy
       });
+    }
+
+    if (url.pathname.endsWith('/ascam-check') && request.method === 'POST') {
+      let body;
+      try { body = await request.json(); } catch { return json({ ok: false, error: 'Yêu cầu không hợp lệ.' }, 400); }
+      const items = Array.isArray(body?.items) ? body.items.slice(0, 25) : [];
+      if (!items.length) return json({ ok: true, results: {} });
+      const agent = this.getFreshAgent();
+      if (!agent.socket) return json({ ok: false, offline: true });
+      const requestId = crypto.randomUUID();
+      const result = await new Promise(resolve => {
+        const timer = setTimeout(() => {
+          this.pendingAscam.delete(requestId);
+          resolve({ ok: false, timeout: true });
+        }, 3500);
+        this.pendingAscam.set(requestId, { socket: agent.socket, timer, resolve });
+        try {
+          agent.socket.send(JSON.stringify({ type: 'ascam-check', requestId, items }));
+        } catch (_) {
+          clearTimeout(timer);
+          this.pendingAscam.delete(requestId);
+          resolve({ ok: false, offline: true });
+        }
+      });
+      return json(result);
     }
 
     if (url.pathname.endsWith('/event') && request.method === 'POST') {
@@ -1511,6 +1567,19 @@ export class PrintBroker {
       }
       return;
     }
+    if (data.type === 'ascam-check-result' && data.requestId) {
+      const entry = this.pendingAscam.get(String(data.requestId));
+      if (entry) {
+        clearTimeout(entry.timer);
+        this.pendingAscam.delete(String(data.requestId));
+        entry.resolve({
+          ok: Boolean(data.ok),
+          results: data.results && typeof data.results === 'object' ? data.results : {},
+          error: data.ok ? undefined : String(data.error || '')
+        });
+      }
+      return;
+    }
     if (data.type === 'print-ack' && data.requestId) {
       const entry = this.pending.get(String(data.requestId));
       if (entry) {
@@ -1592,6 +1661,7 @@ export default {
       }
       return response;
     }
+    if (request.method === 'POST' && url.pathname === '/api/ascam/check') return handleAscamCheckRequest(request, env);
     if (request.method === 'GET' && url.pathname === '/api/search') return searchOrders(request, env);
     if (url.pathname.startsWith('/api/')) return json({ error: 'Không tìm thấy API.' }, 404);
     return env.ASSETS.fetch(request);
