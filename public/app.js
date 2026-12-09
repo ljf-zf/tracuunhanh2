@@ -10,8 +10,23 @@ let lastQuery = '';
 let activeScope = 'hot';
 let scannerStream = null;
 let scannerFrame = 0;
+let scannerOpen = false;
+let scannerOpening = false;
+let scannerIdleTimer = null;
+let lastScanAt = 0;
 let barcodeDetector = null;
+const SCANNER_KEEP_WARM_MS = 25000;
+const SCAN_INTERVAL_MS = 90;
 const currentOrders = new Map();
+const qrImageCache = new Map();
+const clientSearchCache = new Map();
+const CLIENT_SEARCH_CACHE_MS = 10000;
+let lastPrinterState = { connected: null, agentVersion: '', checkedAt: 0 };
+
+function createJobId(prefix, key) {
+  const rand = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Math.random().toString(36).slice(2, 10);
+  return `${prefix}:${String(key || '').slice(0, 40)}:${Date.now()}:${rand}`;
+}
 
 function setStatus(text = '', kind = '') {
   statusEl.textContent = text;
@@ -105,6 +120,7 @@ async function updatePrinterStatus() {
     const connected = response.ok && Boolean(data.connected);
     const bridgeConnected = response.ok && Boolean(data.bridgeConnected);
     const version = String(data.agentVersion || '');
+    lastPrinterState = { connected, bridgeConnected, agentVersion: version, checkedAt: Date.now() };
     indicator.className = 'printer-status';
     const agentDot = indicator.querySelector('.printer-agent-dot');
     const bridgeDot = indicator.querySelector('.printer-bridge-dot');
@@ -120,6 +136,69 @@ async function updatePrinterStatus() {
     for (const dot of indicator.querySelectorAll('.printer-dot')) { dot.classList.remove('connected'); dot.classList.add('disconnected'); }
     indicator.setAttribute('aria-label', 'Không kiểm tra được trạng thái kết nối');
   }
+}
+
+async function buildQrLabelBase64(orderCode) {
+  const codeText = String(orderCode || '').trim();
+  const cached = qrImageCache.get(codeText);
+  if (cached) return { imageBase64: cached, genMs: 0, cached: true };
+
+  const t0 = performance.now();
+  const qrHost = document.createElement('div');
+  new QRCode(qrHost, {
+    text: codeText,
+    width: 256,
+    height: 256,
+    colorDark: '#000000',
+    colorLight: '#ffffff',
+    correctLevel: QRCode.CorrectLevel.M
+  });
+
+  const renderedCanvas = qrHost.querySelector('canvas');
+  const renderedImage = qrHost.querySelector('img');
+  let sourceDrawable = renderedCanvas;
+  if (!sourceDrawable && renderedImage && renderedImage.src) {
+    if (!renderedImage.complete) {
+      await new Promise((resolve, reject) => {
+        renderedImage.onload = resolve;
+        renderedImage.onerror = reject;
+      });
+    }
+    sourceDrawable = renderedImage;
+  }
+  if (!sourceDrawable) throw new Error('Không tạo được hình QR từ mã đơn hàng.');
+
+  // 75 x 100 mm portrait at 203 DPI (599 x 800 px), QR target 35 mm (280 x 280 px), order code underneath.
+  const page = document.createElement('canvas');
+  page.width = 599;
+  page.height = 800;
+  const ctx = page.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, page.width, page.height);
+
+  const side = 280;
+  const gap = 70;
+  let codeFontSize = 26;
+  ctx.imageSmoothingEnabled = false;
+  const qrX = Math.round((page.width - side) / 2);
+  const groupHeight = side + gap + codeFontSize;
+  const qrY = Math.round((page.height - groupHeight) / 2);
+  ctx.drawImage(sourceDrawable, qrX, qrY, side, side);
+
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `bold ${codeFontSize}px Arial, sans-serif`;
+  while (ctx.measureText(codeText).width > page.width - 48 && codeFontSize > 16) {
+    codeFontSize--;
+    ctx.font = `bold ${codeFontSize}px Arial, sans-serif`;
+  }
+  ctx.fillText(codeText, page.width / 2, qrY + side + gap + codeFontSize);
+
+  const imageBase64 = page.toDataURL('image/png').split(',')[1];
+  qrImageCache.set(codeText, imageBase64);
+  if (qrImageCache.size > 40) qrImageCache.delete(qrImageCache.keys().next().value);
+  return { imageBase64, genMs: Math.round(performance.now() - t0), cached: false };
 }
 
 async function printQrOrder(orderKey, button) {
@@ -138,100 +217,22 @@ async function printQrOrder(orderKey, button) {
   button.textContent = 'Đang in QR…';
 
   try {
-    // Check that a fresh compatible Print Agent is connected before spending time rendering.
-    const statusResponse = await fetch('/api/print/status', { credentials: 'same-origin', cache: 'no-store' });
-    const printer = await statusResponse.json().catch(() => ({}));
-    if (!statusResponse.ok || !printer.connected) {
-      throw new Error('Máy tính in chưa kết nối. Hãy mở Print Agent trên máy tính cửa hàng rồi thử lại.');
-    }
-    const versionParts = String(printer.agentVersion || '').split('.').map(Number);
-    if (!printer.agentVersion || versionParts[0] < 2 || (versionParts[0] === 2 && versionParts[1] < 3)) {
-      throw new Error('Print Agent chưa hỗ trợ in QR. Cần cập nhật Agent lên phiên bản 2.3.0 trở lên rồi khởi động lại.');
-    }
     setStatus(`Đang tạo QR đơn ${order.code}…`);
+    const { imageBase64, genMs } = await buildQrLabelBase64(order.code);
+    const jobId = createJobId('qr', order.code);
+    const sendStarted = performance.now();
 
-    // Generate at a smaller native size, then scale to print resolution.
-    // This keeps QR rendering quick while preserving crisp module edges.
-    const qrHost = document.createElement('div');
-    qrHost.style.cssText = 'position:fixed;left:-10000px;top:0;width:720px;height:720px;overflow:hidden';
-    document.body.appendChild(qrHost);
-    try {
-      new QRCode(qrHost, {
-        text: String(order.code).trim(),
-        width: 256,
-        height: 256,
-        colorDark: '#000000',
-        colorLight: '#ffffff',
-        correctLevel: QRCode.CorrectLevel.M
-      });
-      await new Promise(resolve => requestAnimationFrame(resolve));
-      const renderedCanvas = qrHost.querySelector('canvas');
-      const renderedImage = qrHost.querySelector('img');
-      const qrCanvas = document.createElement('canvas');
-      qrCanvas.width = 256;
-      qrCanvas.height = 256;
-      const qrContext = qrCanvas.getContext('2d');
-      if (renderedCanvas) {
-        qrContext.drawImage(renderedCanvas, 0, 0, 256, 256);
-      } else if (renderedImage && renderedImage.src) {
-        await new Promise((resolve, reject) => {
-          renderedImage.onload = resolve;
-          renderedImage.onerror = reject;
-          if (renderedImage.complete) resolve();
-        });
-        qrContext.drawImage(renderedImage, 0, 0, 256, 256);
-      } else {
-        throw new Error('Không tạo được hình QR từ mã đơn hàng.');
-      }
-      // 75 x 100 mm portrait at 203 DPI.
-      const page = document.createElement('canvas');
-
-      page.width = 599;
-    page.height = 800;
-    const ctx = page.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, page.width, page.height);
-    // QR square: 35 mm at 203 DPI = about 280 printer pixels.
-    // Center the QR + order-code group on the 75 x 100 mm white label.
-    const side = 280;
-    const gap = 70;
-    const codeFontSize = 26;
-    const codeText = String(order.code).trim();
-    ctx.imageSmoothingEnabled = false;
-    const qrX = (page.width - side) / 2;
-    const groupHeight = side + gap + codeFontSize;
-    const qrY = (page.height - groupHeight) / 2;
-    ctx.drawImage(qrCanvas, qrX, qrY, side, side);
-
-    // Print only the order code beneath the QR, with generous separation.
-    ctx.fillStyle = '#000000';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    ctx.font = `bold ${codeFontSize}px Arial, sans-serif`;
-    while (ctx.measureText(codeText).width > page.width - 48 && ctx.font.match(/(\\d+)px/)) {
-      const currentSize = Number(ctx.font.match(/(\\d+)px/)[1]);
-      if (currentSize <= 16) break;
-      ctx.font = `bold ${currentSize - 1}px Arial, sans-serif`;
-    }
-    ctx.fillText(codeText, page.width / 2, qrY + side + gap + codeFontSize);
-      const imageBase64 = page.toDataURL('image/png').split(',')[1];
-
-      const response = await fetch('/api/qr-print', {
+    const response = await fetch('/api/qr-print', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ imageBase64, copies: 1, jobName: `QR-${order.code}` })
-      });
-      const data = await response.json().catch(() => ({}));
-      if (response.status === 401) {
-        throw new Error(data.error || 'Không thể gửi lệnh in QR.');
-      }
-      if (!response.ok || !data.ok) throw new Error(data.error || data.message || 'Không gửi được lệnh in QR.');
-      setStatus(`Đã gửi QR đơn ${order.code} đến ${data.printerName || 'máy in'}.`, 'success');
-      button.textContent = 'Đã gửi QR';
-    } finally {
-      qrHost.remove();
-    }
+      body: JSON.stringify({ imageBase64, copies: 1, jobName: `QR-${order.code}`, jobId })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) throw new Error(data.error || data.message || 'Không gửi được lệnh in QR.');
+    const totalMs = Math.round(performance.now() - sendStarted) + genMs;
+    setStatus(`Đã gửi QR đơn ${order.code} đến ${data.printerName || 'máy in'} (${totalMs} ms).`, 'success');
+    button.textContent = 'Đã gửi QR';
   } catch (error) {
     setStatus(error.message || 'Không in được QR.', 'error');
     button.textContent = originalText;
@@ -301,14 +302,17 @@ async function printOriginalOrder(orderKey, button) {
         setStatus('Đang hoàn tất lấy vận đơn từ Sapo…');
       }
     }
+    const sendStarted = performance.now();
+    const jobId = createJobId('orig', order.id || order.code);
     const response = await fetch('/api/print-original', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ order: { id: order.id, code: order.code } })
+      body: JSON.stringify({ order: { id: order.id, code: order.code }, jobId })
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.ok) throw new Error(data.error || `Không in được vận đơn (${response.status}).`);
-    setStatus(`Đã gửi vận đơn Sapo của ${order.code} đến ${data.printerName || 'máy in'}.`, 'success');
+    const totalMs = Math.round(performance.now() - sendStarted);
+    setStatus(`Đã gửi vận đơn Sapo của ${order.code} đến ${data.printerName || 'máy in'} (${totalMs} ms).`, 'success');
     button.textContent = 'Đã gửi vận đơn';
   } catch (error) {
     setStatus(error.message, 'error');
@@ -327,6 +331,15 @@ async function search(query, { force = false } = {}) {
   if (activeController) activeController.abort();
   activeController = new AbortController();
   const signal = activeController.signal;
+  const searchStarted = performance.now();
+  const cacheKey = `${activeScope}:${query.toLowerCase()}`;
+  const cachedEntry = !force ? clientSearchCache.get(cacheKey) : null;
+  if (cachedEntry && cachedEntry.expires > Date.now()) {
+    resultsSection.classList.remove('hidden');
+    renderOrders(cachedEntry.view);
+    setStatus(`Đã tìm ${cachedEntry.view.count} đơn · đã kiểm tra ${cachedEntry.view.scanned} đơn (cache tức thì).`);
+    return;
+  }
   resultsSection.classList.remove('hidden');
   $('results').innerHTML = `<div class="empty-state">Đang tìm các đơn mới nhất…</div>`;
   setStatus('Đang kết nối Sapo…');
@@ -388,7 +401,7 @@ async function search(query, { force = false } = {}) {
     if (runId !== activeSearchRun || signal.aborted) return;
     const finalOrders = [...merged.values()].sort((a, b) => (Number(b.createdTs) || 0) - (Number(a.createdTs) || 0));
     const partial = Boolean(finalData?.partial);
-    renderOrders({
+    const finalView = {
       ...(finalData || {}),
       query,
       orders: finalOrders,
@@ -396,8 +409,15 @@ async function search(query, { force = false } = {}) {
       scanned,
       hasMore: false,
       partial
-    });
-    setStatus(`Đã tìm ${finalOrders.length} đơn · đã kiểm tra ${scanned} đơn.`);
+    };
+    if (!partial) {
+      clientSearchCache.set(cacheKey, { expires: Date.now() + CLIENT_SEARCH_CACHE_MS, view: finalView });
+      if (clientSearchCache.size > 30) clientSearchCache.delete(clientSearchCache.keys().next().value);
+    }
+    renderOrders(finalView);
+    const totalMs = Math.round(performance.now() - searchStarted);
+    const modeNote = finalData?.searchMode === 'server-query' ? ' · tìm trực tiếp' : (finalData?.cached || finalData?.searchMode === 'cache-sweep' ? ' · cache' : '');
+    setStatus(`Đã tìm ${finalOrders.length} đơn · đã kiểm tra ${scanned} đơn (${totalMs} ms${modeNote}).`);
   } catch (error) {
     if (error.name !== 'AbortError' && runId === activeSearchRun) {
       $('results').innerHTML = `<div class="empty-state"><strong>Không tra cứu được</strong><br>${escapeHtml(error.message)}</div>`;
@@ -406,21 +426,44 @@ async function search(query, { force = false } = {}) {
   }
 }
 
-async function stopScanner() {
+function releaseCameraHardware() {
+  if (scannerIdleTimer) { clearTimeout(scannerIdleTimer); scannerIdleTimer = null; }
+  if (scannerStream) {
+    scannerStream.getTracks().forEach(track => { try { track.stop(); } catch (_) {} });
+    scannerStream = null;
+  }
+  const video = $('qr-video');
+  if (video) {
+    video.classList.remove('ready');
+    try { video.pause(); } catch (_) {}
+    video.srcObject = null;
+  }
+}
+function hasWarmCameraStream() {
+  return Boolean(scannerStream && scannerStream.getVideoTracks().some(track => track.readyState === 'live'));
+}
+async function stopScanner(releaseNow = false) {
+  scannerOpen = false;
   if (scannerFrame) cancelAnimationFrame(scannerFrame);
   scannerFrame = 0;
-  if (scannerStream) scannerStream.getTracks().forEach(track => track.stop());
-  scannerStream = null;
-  const video = $('qr-video');
-  if (video) video.srcObject = null;
   $('scanner-panel').classList.add('hidden');
-}
-async function scanFrame() {
+  if (releaseNow) {
+    releaseCameraHardware();
+    return;
+  }
   const video = $('qr-video');
-  if (!barcodeDetector || !video || video.readyState < 2) {
+  if (video) { try { video.pause(); } catch (_) {} }
+  if (scannerIdleTimer) clearTimeout(scannerIdleTimer);
+  scannerIdleTimer = setTimeout(releaseCameraHardware, SCANNER_KEEP_WARM_MS);
+}
+async function scanFrame(now = 0) {
+  if (!scannerOpen) return;
+  const video = $('qr-video');
+  if (!barcodeDetector || !video || video.readyState < 2 || (now && now - lastScanAt < SCAN_INTERVAL_MS)) {
     scannerFrame = requestAnimationFrame(scanFrame);
     return;
   }
+  lastScanAt = now || performance.now();
   try {
     const codes = await barcodeDetector.detect(video);
     const found = codes.find(code => code.rawValue && String(code.rawValue).trim());
@@ -428,14 +471,19 @@ async function scanFrame() {
       const value = String(found.rawValue).trim();
       $('last4').value = value;
       lastQuery = '';
-      await stopScanner();
+      await stopScanner(false);
       search(value, { force:true });
       return;
     }
   } catch (_) {}
-  scannerFrame = requestAnimationFrame(scanFrame);
+  if (scannerOpen) scannerFrame = requestAnimationFrame(scanFrame);
 }
 async function startScanner() {
+  if (scannerOpening) return;
+  if (scannerOpen) {
+    await stopScanner(false);
+    return;
+  }
   if (!navigator.mediaDevices?.getUserMedia) {
     setStatus('Trình duyệt không hỗ trợ camera. Hãy mở trang bằng HTTPS trên Edge/Chrome mới.', 'error');
     return;
@@ -444,24 +492,50 @@ async function startScanner() {
     setStatus('Trình duyệt này chưa hỗ trợ nhận diện QR trực tiếp. Hãy cập nhật Edge/Chrome mới nhất.', 'error');
     return;
   }
+  scannerOpening = true;
+  if (scannerIdleTimer) { clearTimeout(scannerIdleTimer); scannerIdleTimer = null; }
   try {
-    barcodeDetector = new BarcodeDetector({ formats:['qr_code'] });
-    $('scanner-panel').classList.remove('hidden');
-    setStatus('Đang mở camera…');
-    scannerStream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ ideal:'environment' }, width:{ ideal:1280 }, height:{ ideal:720 } }, audio:false });
+    if (!barcodeDetector) barcodeDetector = new BarcodeDetector({ formats:['qr_code'] });
     const video = $('qr-video');
-    video.srcObject = scannerStream;
+    const warm = hasWarmCameraStream();
+    $('scanner-panel').classList.remove('hidden');
+    if (!warm) {
+      video.classList.remove('ready');
+      setStatus('Đang mở camera…');
+      scannerStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      video.srcObject = scannerStream;
+    } else if (video.srcObject !== scannerStream) {
+      video.srcObject = scannerStream;
+    }
     await video.play();
+    const markReady = () => video.classList.add('ready');
+    if (warm || video.readyState >= 2) {
+      markReady();
+    } else if (typeof video.requestVideoFrameCallback === 'function') {
+      video.requestVideoFrameCallback(markReady);
+      setTimeout(markReady, 150);
+    } else {
+      video.addEventListener('loadeddata', markReady, { once: true });
+      setTimeout(markReady, 150);
+    }
+    scannerOpen = true;
+    lastScanAt = 0;
     setStatus('Đưa mã QR vào giữa khung hình để tự động tra cứu.');
     scannerFrame = requestAnimationFrame(scanFrame);
   } catch (error) {
-    await stopScanner();
+    await stopScanner(true);
     setStatus(error.name === 'NotAllowedError' ? 'Chưa được cấp quyền camera. Hãy cho phép camera trong trình duyệt.' : 'Không mở được camera. Kiểm tra camera đang được ứng dụng khác sử dụng hay không.', 'error');
+  } finally {
+    scannerOpening = false;
   }
 }
 $('scan-button').addEventListener('click', startScanner);
-$('scanner-close').addEventListener('click', stopScanner);
-document.addEventListener('visibilitychange', () => { if (document.hidden) stopScanner(); });
+$('scanner-close').addEventListener('click', () => stopScanner(false));
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopScanner(true); });
+window.addEventListener('pagehide', () => stopScanner(true));
 document.querySelectorAll('[data-scope]').forEach(button => button.addEventListener('click', () => {
   const scope = button.dataset.scope;
   if (scope === activeScope) return;
