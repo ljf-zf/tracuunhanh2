@@ -533,7 +533,7 @@ async function startScanner() {
   }
 }
 $('scan-button').addEventListener('click', startScanner);
-$('scanner-close').addEventListener('click', () => stopScanner(false));
+$('scanner-close')?.addEventListener('click', () => stopScanner(false));
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopScanner(true); });
 window.addEventListener('pagehide', () => stopScanner(true));
 document.querySelectorAll('[data-scope]').forEach(button => button.addEventListener('click', () => {

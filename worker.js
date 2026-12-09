@@ -6,7 +6,11 @@ const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.3.0';
+const WORKER_VERSION = '2.4.3';
+const AGENT_FRESH_MS = 90000;
+const AGENT_ACK_TIMEOUT_MS = 4500;
+const COMPLETED_JOB_TTL_MS = 5 * 60 * 1000;
+let serverQueryUnsupportedUntil = 0;
 const AUTH_KV_KEY = 'sapo-auth-current';
 const AUTH_KV_TTL_SECONDS = 60 * 60 * 24 * 60;
 
@@ -344,7 +348,39 @@ async function waitUnlessAborted(ms, signal) {
     signal?.addEventListener('abort', aborted, { once: true });
   });
 }
-async function fetchOrdersPage(config, env, page, scope = 'hot', requestSignal = null) {
+function indexRawOrder(raw) {
+  const normCodes = orderCodeCandidates(raw).map(normalizeSearch).filter(Boolean);
+  const normAddress = normalizeSearch(getAddress(raw));
+  return { raw, normCodes, normAddress };
+}
+
+function matchIndexedOrder(entry, normalizedQuery) {
+  const codeMatch = entry.normCodes.some(value => value.includes(normalizedQuery));
+  if (codeMatch) return { matched: true, matchedBy: 'code', exact: entry.normCodes.some(value => value === normalizedQuery) };
+  const addressMatch = Boolean(entry.normAddress && entry.normAddress.includes(normalizedQuery));
+  return { matched: addressMatch, matchedBy: 'address', exact: false };
+}
+
+function looksLikeServerQueryableCode(normalizedQuery) {
+  const compact = normalizedQuery.replace(/\s+/g, '');
+  return compact.length >= 6 && /^[a-z0-9]+$/.test(compact) && /\d/.test(compact) && !normalizedQuery.includes(' ');
+}
+
+function parseSemver(version) {
+  const parts = String(version || '').trim().split('.').map(n => Number(n));
+  if (parts.length < 2 || parts.some(n => !Number.isFinite(n))) return null;
+  return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+}
+
+function semverAtLeast(version, major, minor, patch = 0) {
+  const parsed = parseSemver(version);
+  if (!parsed) return false;
+  if (parsed[0] !== major) return parsed[0] > major;
+  if (parsed[1] !== minor) return parsed[1] > minor;
+  return parsed[2] >= patch;
+}
+
+async function fetchOrdersPage(config, env, page, scope = 'hot', requestSignal = null, serverQuery = '') {
   const url = new URL('/v2/orders', config.origin);
   const params = {
     channelType: config.query?.channelType || env.SAPO_CHANNEL_TYPE,
@@ -354,6 +390,7 @@ async function fetchOrdersPage(config, env, page, scope = 'hot', requestSignal =
     channelOrderStatus: scope === 'all' ? '' : (config.query?.channelOrderStatus || env.SAPO_CHANNEL_ORDER_STATUS || 'READY_TO_SHIP,RETRY_SHIP')
   };
   for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && String(value).trim() !== '') url.searchParams.set(key, String(value));
+  if (serverQuery) url.searchParams.set('query', String(serverQuery).trim());
   url.searchParams.set('page', String(page));
   url.searchParams.set('limit', '100');
 
@@ -407,25 +444,34 @@ async function fetchOrdersPage(config, env, page, scope = 'hot', requestSignal =
   const orders = Array.isArray(data.orders) ? data.orders : Array.isArray(data.data?.orders) ? data.data.orders : Array.isArray(data.results) ? data.results : [];
   const rawTotal = data.metadata?.total ?? data.meta?.total ?? data.total;
   const total = Number(rawTotal) || 0;
-  return { orders, total };
+  return { orders, indexed: orders.map(indexRawOrder), total };
 }
-async function fetchCachedOrdersPage(config, env, page, scope, requestSignal = null) {
+
+function pageCacheKey(config, env, page, scope) {
   const connectionKey = String(config.query?.connectionIds || env.SAPO_CONNECTION_IDS || '');
-  const key = `${scope}:${connectionKey}:${config.query?.channelType || env.SAPO_CHANNEL_TYPE || ''}:${config.query?.sortBy || env.SAPO_SORT_BY || 'ISSUED_AT'}:${config.query?.orderBy || env.SAPO_ORDER_BY || 'desc'}:${config.headers?.['X-Market-Account-Id'] || env.SAPO_MARKET_ACCOUNT_ID || ''}:${page}`;
+  return `${scope}:${connectionKey}:${config.query?.channelType || env.SAPO_CHANNEL_TYPE || ''}:${config.query?.sortBy || env.SAPO_SORT_BY || 'ISSUED_AT'}:${config.query?.orderBy || env.SAPO_ORDER_BY || 'desc'}:${config.headers?.['X-Market-Account-Id'] || env.SAPO_MARKET_ACCOUNT_ID || ''}:${page}`;
+}
+
+function getCachedOrdersPage(config, env, page, scope) {
+  const cached = orderPageCache.get(pageCacheKey(config, env, page, scope));
+  if (cached && cached.expires > Date.now()) return cached.value;
+  return null;
+}
+
+async function fetchCachedOrdersPage(config, env, page, scope, requestSignal = null) {
+  const key = pageCacheKey(config, env, page, scope);
   const now = Date.now();
   const cached = orderPageCache.get(key);
-  if (cached && cached.expires > now) return cached.value;
-  const value = await fetchOrdersPage(config, env, page, scope, requestSignal).then(value => {
-    orderPageCache.set(key, { expires: Date.now() + ORDER_PAGE_CACHE_MS, value });
-    if (orderPageCache.size > 120) {
-      for (const [cacheKey, entry] of orderPageCache) {
-        if (entry.expires <= Date.now()) orderPageCache.delete(cacheKey);
-      }
-      while (orderPageCache.size > 120) orderPageCache.delete(orderPageCache.keys().next().value);
+  if (cached && cached.expires > now) return { ...cached.value, fromCache: true };
+  const value = await fetchOrdersPage(config, env, page, scope, requestSignal);
+  orderPageCache.set(key, { expires: Date.now() + ORDER_PAGE_CACHE_MS, value });
+  if (orderPageCache.size > 120) {
+    for (const [cacheKey, entry] of orderPageCache) {
+      if (entry.expires <= Date.now()) orderPageCache.delete(cacheKey);
     }
-    return value;
-  });
-  return value;
+    while (orderPageCache.size > 120) orderPageCache.delete(orderPageCache.keys().next().value);
+  }
+  return { ...value, fromCache: false };
 }
 
 async function configHealth(env) {
@@ -561,7 +607,18 @@ async function searchOrders(request, env) {
   const now = Date.now();
   if (startPage === 1) {
     const cached = cache.get(cacheKey);
-    if (cached && cached.expires > now) return json({ ...cached.data, cached: true, elapsedMs: Date.now() - startedAt, hasMore: false, nextPage: null, complete: true });
+    if (cached && cached.expires > now) {
+      return json({
+        ...cached.data,
+        cached: true,
+        searchMode: 'result-cache',
+        upstreamCalls: 0,
+        elapsedMs: Date.now() - startedAt,
+        hasMore: false,
+        nextPage: null,
+        complete: true
+      });
+    }
   }
 
   try {
@@ -574,69 +631,165 @@ async function searchOrders(request, env) {
         hint: '/api/health/config'
       }, 503);
     }
-    const first = await fetchCachedOrdersPage(config, env, startPage, scope, request.signal);
-    const all = [...first.orders];
-    const pageResults = [{ page: startPage, result: first }];
-    let reachedEnd = first.orders.length === 0 || first.orders.length < 100 || (first.total > 0 && startPage * 100 >= first.total);
-    const targetPages = first.total > 0 ? Math.min(maxPages, Math.ceil(first.total / 100)) : maxPages;
-    let exactFound = exactIdentifier && first.orders.some(order => orderHasExactCode(order, normalizedQuery));
 
-    let failedPage = null;
-    if (!reachedEnd && !exactFound) {
-      const fromPage = startPage + 1;
-      const toPage = Math.min(targetPages, startPage + batchSize - 1);
-      if (fromPage <= toPage) {
-        const pageNumbers = Array.from({ length: toPage - fromPage + 1 }, (_, i) => fromPage + i);
-        const batch = await Promise.allSettled(pageNumbers.map(page => fetchCachedOrdersPage(config, env, page, scope, request.signal)));
-        for (let i = 0; i < batch.length; i++) {
-          const page = pageNumbers[i];
-          const settled = batch[i];
-          if (settled.status === 'rejected') {
-            if (request.signal?.aborted || settled.reason?.name === 'AbortError') throw settled.reason;
-            failedPage = page;
-            break;
+    const connectionIdsStr = String(config.query?.connectionIds || env.SAPO_CONNECTION_IDS || '');
+    const shopsCount = connectionIdsStr.split(',').map(s => s.trim()).filter(Boolean).length;
+    let upstreamCalls = 0;
+    let cacheHits = 0;
+
+    // Fast path 1: Try server-side Sapo query for code-like queries on startPage=1
+    // Only returns early if Sapo actually filtered results (verified client-side); otherwise falls back seamlessly.
+    if (startPage === 1 && looksLikeServerQueryableCode(normalizedQuery) && Date.now() >= serverQueryUnsupportedUntil) {
+      try {
+        upstreamCalls++;
+        const serverRes = await fetchOrdersPage(config, env, 1, scope, request.signal, query);
+        const serverMatches = [];
+        let serverExactFound = false;
+        for (const entry of serverRes.indexed) {
+          const m = matchIndexedOrder(entry, normalizedQuery);
+          if (m.matched) {
+            if (m.exact) serverExactFound = true;
+            serverMatches.push({ ...mapOrder(entry.raw), matchedBy: m.matchedBy });
           }
-          const result = settled.value;
-          pageResults.push({ page, result });
-          if (result.orders.length) all.push(...result.orders);
-          if (result.orders.length < 100 || (first.total > 0 && page * 100 >= first.total)) reachedEnd = true;
-          if (exactIdentifier && result.orders.some(order => orderHasExactCode(order, normalizedQuery))) exactFound = true;
-          if (reachedEnd || exactFound) break;
+        }
+        const verifiedFiltered =
+          serverExactFound ||
+          (serverMatches.length > 0 && (serverRes.orders.length < 100 || (serverRes.total > 0 && serverRes.total <= serverRes.orders.length)));
+        if (verifiedFiltered) {
+          serverMatches.sort((a, b) => b.createdTs - a.createdTs);
+          const data = {
+            query,
+            scope,
+            count: serverMatches.length,
+            orders: serverMatches,
+            scanned: serverRes.orders.length,
+            scannedPages: 1,
+            shopsCount,
+            upstreamCalls,
+            cacheHits: 0,
+            searchMode: 'server-query',
+            partial: false,
+            partialReason: '',
+            failedPage: null,
+            complete: true,
+            hasMore: false,
+            nextPage: null,
+            totalOrders: serverRes.total || serverMatches.length,
+            checkedAt: new Date().toISOString(),
+            elapsedMs: Date.now() - startedAt
+          };
+          const cacheSeconds = Math.max(0, Number(env.CACHE_SECONDS ?? CACHE_SECONDS_DEFAULT));
+          if (cacheSeconds > 0) cache.set(cacheKey, { expires: now + cacheSeconds * 1000, data });
+          return json(data);
+        }
+      } catch (err) {
+        if (request.signal?.aborted || err?.name === 'AbortError') throw err;
+        if (/HTTP 400|HTTP 422/i.test(String(err?.message || ''))) {
+          serverQueryUnsupportedUntil = Date.now() + 5 * 60 * 1000;
         }
       }
     }
-    const mapped = all.map(mapOrder);
-    const matches = mapped.map(order => ({ order, match: orderMatchesQuery(order, normalizedQuery) }))
-      .filter(item => item.match.matched)
-      .map(item => ({ ...item.order, matchedBy: item.match.matchedBy }))
-      .sort((a, b) => b.createdTs - a.createdTs);
 
-    // A full, unique order/tracking code match is definitive; do not crawl older pages.
+    const matchedOrders = [];
+    let scanned = 0;
+    let scannedPages = 0;
+    let lastScannedPage = startPage - 1;
+    let firstTotal = 0;
+    let reachedEnd = false;
+    let exactFound = false;
+    let failedPage = null;
+
+    const processPageResult = (page, result) => {
+      scannedPages++;
+      lastScannedPage = page;
+      scanned += result.orders.length;
+      if (!firstTotal && result.total > 0) firstTotal = result.total;
+      for (const entry of result.indexed) {
+        const m = matchIndexedOrder(entry, normalizedQuery);
+        if (m.matched) {
+          if (exactIdentifier && m.exact) exactFound = true;
+          matchedOrders.push({ ...mapOrder(entry.raw), matchedBy: m.matchedBy });
+        }
+      }
+      if (result.orders.length === 0 || result.orders.length < 100 || (firstTotal > 0 && page * 100 >= firstTotal)) {
+        reachedEnd = true;
+      }
+    };
+
+    // Fast path 2: Sweep ALL consecutively cached pages from startPage in memory (< 2ms for 4,500 orders)
+    let cursorPage = startPage;
+    while (cursorPage <= maxPages && !reachedEnd && !exactFound) {
+      const cachedPage = getCachedOrdersPage(config, env, cursorPage, scope);
+      if (!cachedPage) break;
+      cacheHits++;
+      processPageResult(cursorPage, cachedPage);
+      cursorPage++;
+    }
+
+    // Fetch uncached pages if needed (bounded concurrency = batchSize <= 3)
+    if (!reachedEnd && !exactFound && cursorPage <= maxPages) {
+      const targetPages = firstTotal > 0 ? Math.min(maxPages, Math.ceil(firstTotal / 100)) : maxPages;
+      if (cursorPage <= targetPages) {
+        if (scannedPages === 0) {
+          // First page not cached: fetch cursorPage first so we learn total before fanning out
+          const first = await fetchCachedOrdersPage(config, env, cursorPage, scope, request.signal);
+          if (first.fromCache) cacheHits++; else upstreamCalls++;
+          processPageResult(cursorPage, first);
+          cursorPage++;
+        }
+        const remainingBudget = Math.max(0, batchSize - (scannedPages === 1 && cacheHits === 0 ? 1 : 0));
+        const newTargetPages = firstTotal > 0 ? Math.min(maxPages, Math.ceil(firstTotal / 100)) : maxPages;
+        if (!reachedEnd && !exactFound && remainingBudget > 0 && cursorPage <= newTargetPages) {
+          const toPage = Math.min(newTargetPages, cursorPage + remainingBudget - 1);
+          const pageNumbers = Array.from({ length: toPage - cursorPage + 1 }, (_, i) => cursorPage + i);
+          const batch = await Promise.allSettled(pageNumbers.map(page => fetchCachedOrdersPage(config, env, page, scope, request.signal)));
+          for (let i = 0; i < batch.length; i++) {
+            const page = pageNumbers[i];
+            const settled = batch[i];
+            if (settled.status === 'rejected') {
+              if (request.signal?.aborted || settled.reason?.name === 'AbortError') throw settled.reason;
+              failedPage = page;
+              break;
+            }
+            const result = settled.value;
+            if (result.fromCache) cacheHits++; else upstreamCalls++;
+            processPageResult(page, result);
+            if (reachedEnd || exactFound) break;
+          }
+        }
+      }
+    }
+
+    matchedOrders.sort((a, b) => b.createdTs - a.createdTs);
     const definitiveExact = exactIdentifier && exactFound;
-    const lastScannedPage = pageResults.at(-1)?.page || startPage;
     const hitLimit = !reachedEnd && !definitiveExact && lastScannedPage >= maxPages;
-    // If an older page fails after a successful first page, preserve the matches
-    // already found instead of throwing away the entire search result with a 502.
     const nextPage = !failedPage && !reachedEnd && !definitiveExact && lastScannedPage < maxPages ? lastScannedPage + 1 : null;
+    const searchMode = upstreamCalls === 0 ? 'cache-sweep' : (cacheHits > 0 ? 'hybrid-cache' : 'paginated');
     const data = {
       query,
       scope,
-      count: matches.length,
-      orders: matches,
-      scanned: all.length,
-      scannedPages: pageResults.length,
+      count: matchedOrders.length,
+      orders: matchedOrders,
+      scanned,
+      scannedPages,
+      shopsCount,
+      upstreamCalls,
+      cacheHits,
+      searchMode,
       partial: hitLimit || Boolean(failedPage),
       partialReason: failedPage ? 'Sapo tạm thời lỗi khi tải trang lịch sử. Kết quả bên trên vẫn giữ các đơn đã tìm thấy; hãy tìm lại sau ít phút để bổ sung.' : (hitLimit ? 'Đã chạm giới hạn lịch sử có thể quét.' : ''),
       failedPage,
       complete: !nextPage,
       hasMore: Boolean(nextPage),
       nextPage,
-      totalOrders: first.total || null,
+      totalOrders: firstTotal || null,
       checkedAt: new Date().toISOString(),
       elapsedMs: Date.now() - startedAt
     };
     const cacheSeconds = Math.max(0, Number(env.CACHE_SECONDS ?? CACHE_SECONDS_DEFAULT));
-    if (startPage === 1 && !nextPage && cacheSeconds > 0) cache.set(cacheKey, { expires: now + cacheSeconds * 1000, data });
+    if (startPage === 1 && !nextPage && !failedPage && cacheSeconds > 0) {
+      cache.set(cacheKey, { expires: now + cacheSeconds * 1000, data });
+    }
     if (cache.size > 150) {
       for (const [key, value] of cache) if (value.expires <= now) cache.delete(key);
       while (cache.size > 150) cache.delete(cache.keys().next().value);
@@ -706,7 +859,7 @@ async function handleOriginalPrepareRequest(request, env) {
   const id = env.PRINT_BROKER.idFromName('store-printer');
   return env.PRINT_BROKER.get(id).fetch('https://print-broker/prepare-original', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ orderId, orderCode })
+    body: JSON.stringify(String(body?.jobId || '').trim() ? { orderId, orderCode, jobId: String(body.jobId).trim() } : { orderId, orderCode })
   });
 }
 
@@ -721,7 +874,7 @@ async function handleOriginalPrintRequest(request, env) {
   const id = env.PRINT_BROKER.idFromName('store-printer');
   return env.PRINT_BROKER.get(id).fetch('https://print-broker/request-original', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ orderId, orderCode })
+    body: JSON.stringify(String(body?.jobId || '').trim() ? { orderId, orderCode, jobId: String(body.jobId).trim() } : { orderId, orderCode })
   });
 }
 
@@ -750,7 +903,7 @@ async function handleQrPrintRequest(request, env) {
   return env.PRINT_BROKER.get(id).fetch('https://print-broker/dispatch-qr', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ imageBase64, copies, jobName: 'QR đơn hàng A6' })
+    body: JSON.stringify(String(payload?.jobId || '').trim() ? { imageBase64, copies, jobName: String(payload?.jobName || 'QR đơn hàng A6').slice(0, 80), jobId: String(payload.jobId).trim() } : { imageBase64, copies, jobName: String(payload?.jobName || 'QR đơn hàng A6').slice(0, 80) })
   });
 }
 
@@ -771,7 +924,7 @@ async function handlePrintRequest(request, env) {
   return stub.fetch('https://print-broker/dispatch', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ order })
+    body: JSON.stringify(String(payload?.jobId || '').trim() ? { order, jobId: String(payload.jobId).trim() } : { order })
   });
 }
 
@@ -789,7 +942,142 @@ export class PrintBroker {
     this.pendingOriginal = new Map();
     this.pendingPrepare = new Map();
     this.prefetchedPdfBytes = new Map();
+    this.completedJobs = new Map();
+    this.inFlightJobs = new Set();
     this.busy = false;
+  }
+
+  pruneCompletedJobs() {
+    const now = Date.now();
+    for (const [k, v] of this.completedJobs) {
+      if (v.expires <= now) this.completedJobs.delete(k);
+    }
+    while (this.completedJobs.size > 100) {
+      this.completedJobs.delete(this.completedJobs.keys().next().value);
+    }
+  }
+
+  getFreshAgent() {
+    const sockets = this.state.getWebSockets().filter(s => (s.deserializeAttachment() || {}).role !== 'bridge');
+    if (!sockets.length) return { socket: null, reason: 'missing', version: '' };
+    const now = Date.now();
+    let best = null;
+    let bestLastSeen = -1;
+    let staleCount = 0;
+    for (const s of sockets) {
+      const att = s.deserializeAttachment() || {};
+      const lastSeen = Number(att.lastSeen || 0);
+      const fresh = lastSeen > 0 && (now - lastSeen) < AGENT_FRESH_MS;
+      if (fresh) {
+        if (lastSeen >= bestLastSeen) {
+          best = s;
+          bestLastSeen = lastSeen;
+        }
+      } else {
+        staleCount++;
+        try { s.close(4002, 'Stale Print Agent connection'); } catch (_) {}
+      }
+    }
+    if (!best) return { socket: null, reason: staleCount > 0 ? 'stale' : 'missing', version: '' };
+    const att = best.deserializeAttachment() || {};
+    return { socket: best, reason: 'ok', version: String(att.agentVersion || ''), lastSeen: bestLastSeen };
+  }
+
+  getFreshBridge() {
+    const sockets = this.state.getWebSockets().filter(s => (s.deserializeAttachment() || {}).role === 'bridge');
+    if (!sockets.length) return null;
+    const now = Date.now();
+    for (const s of sockets) {
+      const att = s.deserializeAttachment() || {};
+      const lastSeen = Number(att.lastSeen || 0);
+      if (!lastSeen || (now - lastSeen) < AGENT_FRESH_MS) return s;
+      try { s.close(4002, 'Stale Sapo Bridge connection'); } catch (_) {}
+    }
+    return null;
+  }
+
+  failPendingForSocket(socket) {
+    for (const [reqId, entry] of [...this.pending.entries()]) {
+      if (entry.socket !== socket) continue;
+      const stage = entry.stage || 'dispatch';
+      const afterSpool = stage === 'spooling';
+      const payload = {
+        ok: false,
+        code: afterSpool ? 'AGENT_DISCONNECTED_AFTER_SPOOL' : 'AGENT_DISCONNECTED_BEFORE_SPOOL',
+        stage,
+        error: afterSpool
+          ? 'Print Agent mất kết nối sau khi đã chuyển lệnh sang máy in. Không tự động gửi lại để tránh in trùng.'
+          : 'Print Agent bị ngắt kết nối khi đang xử lý dữ liệu (chưa gửi tới máy in). Bạn có thể thử in lại.'
+      };
+      if (entry.complete) entry.complete(payload);
+      else {
+        clearTimeout(entry.timer);
+        if (entry.ackTimer) clearTimeout(entry.ackTimer);
+        this.pending.delete(reqId);
+        entry.resolve(payload);
+      }
+    }
+  }
+
+  awaitAgentResponse(socket, requestId, { ackTimeoutMs, totalTimeoutMs, supportsAck, totalTimeoutError, sendFn }) {
+    const dispatchStarted = Date.now();
+    return new Promise(resolve => {
+      const entry = {
+        socket,
+        resolve,
+        acked: false,
+        stage: 'dispatch',
+        dispatchStarted,
+        ackMs: null,
+        ackTimer: null,
+        timer: null
+      };
+      const cleanup = () => {
+        if (entry.ackTimer) clearTimeout(entry.ackTimer);
+        if (entry.timer) clearTimeout(entry.timer);
+        this.pending.delete(requestId);
+      };
+      entry.complete = (result) => {
+        cleanup();
+        resolve({
+          ...result,
+          timings: {
+            ...(result.timings || {}),
+            brokerDispatchMs: Date.now() - dispatchStarted,
+            agentAckMs: entry.ackMs
+          }
+        });
+      };
+      if (supportsAck && ackTimeoutMs > 0) {
+        entry.ackTimer = setTimeout(() => {
+          if (entry.acked) return;
+          cleanup();
+          try { socket.close(4003, 'Print Agent ACK timeout'); } catch (_) {}
+          resolve({
+            ok: false,
+            code: 'AGENT_ACK_TIMEOUT',
+            stage: 'dispatch',
+            error: 'Print Agent không nhận được lệnh (kết nối WebSocket bị treo). Đã ngắt kết nối cũ để Agent tự nối lại; hãy thử lại sau vài giây.'
+          });
+        }, ackTimeoutMs);
+      }
+      entry.timer = setTimeout(() => {
+        cleanup();
+        resolve({
+          ok: false,
+          code: 'AGENT_RESULT_TIMEOUT',
+          stage: entry.acked ? 'spooler' : 'dispatch',
+          error: totalTimeoutError
+        });
+      }, totalTimeoutMs);
+      this.pending.set(requestId, entry);
+      try {
+        sendFn();
+      } catch (_) {
+        cleanup();
+        resolve({ ok: false, code: 'AGENT_SEND_FAILED', stage: 'dispatch', error: 'Kết nối với Print Agent bị gián đoạn.' });
+      }
+    });
   }
 
   async fetch(request) {
@@ -890,7 +1178,12 @@ export class PrintBroker {
         if (waiting) {
           clearTimeout(waiting.timer);
           this.pendingOriginal.delete(waiting.requestId);
-          const result = await this.dispatchPdfRecord(safe, waiting.requestId);
+          let result;
+          try {
+            result = await this.dispatchPdfRecord(safe, waiting.requestId, waiting.jobId || '');
+          } catch (error) {
+            result = { ok: false, stage: 'pdf-fetch', error: error?.message || 'Không tải được PDF vận đơn từ Sapo.' };
+          }
           waiting.resolve(result);
           if (result.ok) dispatched++;
         }
@@ -899,10 +1192,11 @@ export class PrintBroker {
     }
 
     if (url.pathname.endsWith('/prepare-original') && request.method === 'POST') {
-      const sockets = this.state.getWebSockets();
-      const bridge = sockets.find(socket => (socket.deserializeAttachment() || {}).role === 'bridge');
-      const agent = sockets.find(socket => (socket.deserializeAttachment() || {}).role !== 'bridge');
-      if (!agent) return json({ ok: false, error: 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent.' }, 503);
+      const agentInfo = this.getFreshAgent();
+      const bridge = this.getFreshBridge();
+      if (!agentInfo.socket) {
+        return json({ ok: false, error: agentInfo.reason === 'stale' ? 'Print Agent bị treo kết nối (quá hạn nhịp tim). Hãy kiểm tra Print Agent rồi thử lại.' : 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent.' }, 503);
+      }
       if (!bridge) return json({ ok: false, error: 'Sapo Print Bridge chưa kết nối. Hãy mở Edge, đăng nhập Sapo và bật extension.' }, 503);
       let body;
       try { body = await request.json(); } catch { return json({ ok: false, error: 'Dữ liệu yêu cầu không hợp lệ.' }, 400); }
@@ -940,56 +1234,78 @@ export class PrintBroker {
 
     if (url.pathname.endsWith('/request-original') && request.method === 'POST') {
       if (this.busy) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
-      const sockets = this.state.getWebSockets();
-      const agent = sockets.find(socket => (socket.deserializeAttachment() || {}).role !== 'bridge');
-      const bridge = sockets.find(socket => (socket.deserializeAttachment() || {}).role === 'bridge');
-      if (!agent) return json({ ok: false, error: 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent.' }, 503);
+      const agentInfo = this.getFreshAgent();
+      const bridge = this.getFreshBridge();
+      if (!agentInfo.socket) {
+        return json({ ok: false, error: agentInfo.reason === 'stale' ? 'Print Agent bị treo kết nối (quá hạn nhịp tim). Hãy kiểm tra Print Agent trên máy tính cửa hàng rồi thử lại.' : 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent.' }, 503);
+      }
       if (!bridge) return json({ ok: false, error: 'Sapo Print Bridge chưa kết nối. Hãy mở Edge, đăng nhập Sapo và bật extension.' }, 503);
       let body;
       try { body = await request.json(); } catch { return json({ ok: false, error: 'Dữ liệu yêu cầu không hợp lệ.' }, 400); }
       const orderId = String(body.orderId || '');
       const orderCode = String(body.orderCode || '');
+      const jobId = String(body.jobId || '').trim();
+      this.pruneCompletedJobs();
+      if (jobId && this.completedJobs.has(jobId)) {
+        return json({ ...this.completedJobs.get(jobId).result, duplicatePrevented: true }, 200);
+      }
+      if (jobId && this.inFlightJobs.has(jobId)) {
+        return json({ ok: false, error: 'Lệnh in này đang được xử lý. Không gửi lại để tránh in trùng.' }, 409);
+      }
       let record = orderId ? await this.state.storage.get(`sapo-print-id:${orderId}`) : null;
       if (!record && orderCode) record = await this.state.storage.get(`sapo-print-code:${orderCode}`);
       if (record && validSapoPdfUrl(record.pdfUrl)) {
-        this.busy = true;
+        if (jobId) this.inFlightJobs.add(jobId);
         try {
-          const result = await this.dispatchPdfRecord(record, crypto.randomUUID());
+          const result = await this.dispatchPdfRecord(record, crypto.randomUUID(), jobId);
           if (result.ok) {
+            if (jobId) this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
             if (orderId) await this.state.storage.delete(`sapo-print-id:${orderId}`);
             if (record.orderCode) await this.state.storage.delete(`sapo-print-code:${record.orderCode}`);
           }
-          return json(result, result.ok ? 200 : 502);
-        } finally { this.busy = false; }
+          const errStatus = result.code === 'AGENT_ACK_TIMEOUT' || result.code === 'AGENT_OFFLINE' ? 503 : (result.code === 'AGENT_BUSY' ? 409 : 502);
+          return json(result, result.ok ? 200 : errStatus);
+        } finally {
+          if (jobId) this.inFlightJobs.delete(jobId);
+        }
       }
       const requestId = crypto.randomUUID();
-      this.busy = true;
+      if (jobId) this.inFlightJobs.add(jobId);
       try {
         const result = await new Promise(resolve => {
           const timer = setTimeout(() => {
             this.pendingOriginal.delete(requestId);
-            resolve({ ok: false, error: 'Sapo không trả PDF trong thời gian chờ. Kiểm tra Edge, phiên đăng nhập Sapo và kết nối Bridge.' });
+            resolve({ ok: false, stage: 'sapo-bridge', error: 'Sapo không trả PDF trong thời gian chờ. Kiểm tra Edge, phiên đăng nhập Sapo và kết nối Bridge.' });
           }, 45000);
-          this.pendingOriginal.set(requestId, { requestId, orderId, orderCode, resolve, timer });
+          this.pendingOriginal.set(requestId, { requestId, orderId, orderCode, jobId, resolve, timer });
           try {
             bridge.send(JSON.stringify({ type: 'trigger-sapo-print', requestId, orderId, orderCode }));
           } catch (_) {
             clearTimeout(timer); this.pendingOriginal.delete(requestId);
-            resolve({ ok: false, error: 'Không gửi được yêu cầu tới Sapo Print Bridge.' });
+            resolve({ ok: false, stage: 'sapo-bridge', error: 'Không gửi được yêu cầu tới Sapo Print Bridge.' });
           }
         });
         if (result.ok) {
+          if (jobId) this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
           if (orderId) await this.state.storage.delete(`sapo-print-id:${orderId}`);
           if (orderCode) await this.state.storage.delete(`sapo-print-code:${orderCode}`);
         }
-        return json(result, result.ok ? 200 : 502);
-      } finally { this.busy = false; }
+        const errStatus = result.code === 'AGENT_ACK_TIMEOUT' || result.code === 'AGENT_OFFLINE' ? 503 : (result.code === 'AGENT_BUSY' ? 409 : 502);
+        return json(result, result.ok ? 200 : errStatus);
+      } finally {
+        if (jobId) this.inFlightJobs.delete(jobId);
+      }
     }
 
     if (url.pathname.endsWith('/dispatch-qr') && request.method === 'POST') {
       if (this.busy) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
-      const sockets = this.state.getWebSockets().filter(socket => (socket.deserializeAttachment() || {}).role !== 'bridge');
-      if (!sockets.length) return json({ ok: false, error: 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent rồi thử lại.' }, 503);
+      const agentInfo = this.getFreshAgent();
+      if (!agentInfo.socket) {
+        return json({ ok: false, error: agentInfo.reason === 'stale' ? 'Print Agent bị treo kết nối (quá hạn nhịp tim). Hãy kiểm tra Print Agent trên máy tính cửa hàng rồi thử lại.' : 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent rồi thử lại.' }, 503);
+      }
+      if (agentInfo.version && !semverAtLeast(agentInfo.version, 2, 3, 0)) {
+        return json({ ok: false, error: 'Print Agent chưa hỗ trợ in QR. Cần cập nhật Agent lên phiên bản 2.3.0 trở lên rồi khởi động lại.' }, 426);
+      }
       let body;
       try { body = await request.json(); } catch { return json({ ok: false, error: 'Dữ liệu QR không hợp lệ.' }, 400); }
       const imageBase64 = String(body.imageBase64 || '');
@@ -997,50 +1313,74 @@ export class PrintBroker {
         return json({ ok: false, error: 'Ảnh QR không hợp lệ.' }, 400);
       }
       const copies = Math.max(1, Math.min(20, Number(body.copies) || 1));
+      const jobId = String(body.jobId || '').trim();
+      this.pruneCompletedJobs();
+      if (jobId && this.completedJobs.has(jobId)) {
+        return json({ ...this.completedJobs.get(jobId).result, duplicatePrevented: true }, 200);
+      }
+      if (jobId && this.inFlightJobs.has(jobId)) {
+        return json({ ok: false, error: 'Lệnh in QR này đang được xử lý. Không gửi lại để tránh in trùng.' }, 409);
+      }
       const requestId = crypto.randomUUID();
-      const socket = sockets[0];
+      const socket = agentInfo.socket;
+      const supportsAck = semverAtLeast(agentInfo.version, 2, 4, 0);
       this.busy = true;
+      if (jobId) this.inFlightJobs.add(jobId);
       try {
-        const result = await new Promise(resolve => {
-          const timer = setTimeout(() => {
-            this.pending.delete(requestId);
-            resolve({ ok: false, error: 'Print Agent không phản hồi. Không tự động gửi lại để tránh in trùng.' });
-          }, 25000);
-          this.pending.set(requestId, { resolve, timer });
-          try { socket.send(JSON.stringify({ type: 'print-qr', requestId, imageBase64, copies, jobName: 'QR đơn hàng A6' })); }
-          catch (_) {
-            clearTimeout(timer); this.pending.delete(requestId);
-            resolve({ ok: false, error: 'Kết nối với Print Agent bị gián đoạn.' });
-          }
+        const result = await this.awaitAgentResponse(socket, requestId, {
+          ackTimeoutMs: AGENT_ACK_TIMEOUT_MS,
+          totalTimeoutMs: 25000,
+          supportsAck,
+          totalTimeoutError: 'Print Agent không phản hồi. Không tự động gửi lại để tránh in trùng.',
+          sendFn: () => socket.send(JSON.stringify({
+            type: 'print-qr',
+            requestId,
+            jobId: jobId || requestId,
+            imageBase64,
+            copies,
+            jobName: String(body.jobName || 'QR đơn hàng A6')
+          }))
         });
-        return json(result, result.ok ? 200 : 502);
-      } finally { this.busy = false; }
+        if (result.ok && jobId) this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
+        return json(result, result.ok ? 200 : (result.code === 'AGENT_ACK_TIMEOUT' ? 503 : 502));
+      } finally {
+        this.busy = false;
+        if (jobId) this.inFlightJobs.delete(jobId);
+      }
     }
 
     if (url.pathname.endsWith('/dispatch') && request.method === 'POST') {
       if (this.busy) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
-      const sockets = this.state.getWebSockets().filter(socket => (socket.deserializeAttachment() || {}).role !== 'bridge');
-      if (!sockets.length) return json({ ok: false, error: 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent rồi thử lại.' }, 503);
+      const agentInfo = this.getFreshAgent();
+      if (!agentInfo.socket) {
+        return json({ ok: false, error: agentInfo.reason === 'stale' ? 'Print Agent bị treo kết nối (quá hạn nhịp tim). Hãy kiểm tra Print Agent rồi thử lại.' : 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent rồi thử lại.' }, 503);
+      }
       let body;
       try { body = await request.json(); } catch { return json({ ok: false, error: 'Dữ liệu lệnh in không hợp lệ.' }, 400); }
+      const jobId = String(body.jobId || '').trim();
+      this.pruneCompletedJobs();
+      if (jobId && this.completedJobs.has(jobId)) {
+        return json({ ...this.completedJobs.get(jobId).result, duplicatePrevented: true }, 200);
+      }
       const requestId = crypto.randomUUID();
-      const socket = sockets[0];
+      const socket = agentInfo.socket;
+      const supportsAck = semverAtLeast(agentInfo.version, 2, 4, 0);
       this.busy = true;
+      if (jobId) this.inFlightJobs.add(jobId);
       try {
-        const result = await new Promise(resolve => {
-          const timer = setTimeout(() => {
-            this.pending.delete(requestId);
-            resolve({ ok: false, error: 'Print Agent không phản hồi kịp thời. Không tự động gửi lại để tránh in trùng.' });
-          }, 25000);
-          this.pending.set(requestId, { resolve, timer });
-          try { socket.send(JSON.stringify({ type: 'print', requestId, order: body.order })); }
-          catch (_) {
-            clearTimeout(timer); this.pending.delete(requestId);
-            resolve({ ok: false, error: 'Kết nối với Print Agent bị gián đoạn.' });
-          }
+        const result = await this.awaitAgentResponse(socket, requestId, {
+          ackTimeoutMs: AGENT_ACK_TIMEOUT_MS,
+          totalTimeoutMs: 25000,
+          supportsAck,
+          totalTimeoutError: 'Print Agent không phản hồi kịp thời. Không tự động gửi lại để tránh in trùng.',
+          sendFn: () => socket.send(JSON.stringify({ type: 'print', requestId, jobId: jobId || requestId, order: body.order }))
         });
-        return json(result, result.ok ? 200 : 502);
-      } finally { this.busy = false; }
+        if (result.ok && jobId) this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
+        return json(result, result.ok ? 200 : (result.code === 'AGENT_ACK_TIMEOUT' ? 503 : 502));
+      } finally {
+        this.busy = false;
+        if (jobId) this.inFlightJobs.delete(jobId);
+      }
     }
 
     return json({ ok: false, error: 'Không tìm thấy endpoint Print Broker.' }, 404);
@@ -1077,15 +1417,20 @@ export class PrintBroker {
     return new Uint8Array(bytes);
   }
 
-  async dispatchPdfRecord(record, requestId) {
-    const sockets = this.state.getWebSockets();
-    const agent = sockets.find(item => (item.deserializeAttachment() || {}).role !== 'bridge');
-    if (!agent) return { ok: false, error: 'Print Agent đã ngắt kết nối.' };
+  async dispatchPdfRecord(record, requestId, jobId = '') {
+    const agentInfo = this.getFreshAgent();
+    if (!agentInfo.socket) {
+      return { ok: false, code: 'AGENT_OFFLINE', stage: 'dispatch', error: agentInfo.reason === 'stale' ? 'Print Agent bị treo kết nối (quá hạn nhịp tim). Hãy kiểm tra Print Agent rồi thử lại.' : 'Print Agent đã ngắt kết nối.' };
+    }
+    const agent = agentInfo.socket;
 
+    const pdfFetchStarted = Date.now();
     const idKey = `id:${record.orderId}`;
     const codeKey = `code:${record.orderCode || ''}`;
+    let prefetched = false;
     let cached = this.prefetchedPdfBytes.get(idKey) || (record.orderCode ? this.prefetchedPdfBytes.get(codeKey) : null);
     if (cached && cached.expires > Date.now()) {
+      prefetched = true;
       this.prefetchedPdfBytes.delete(idKey);
       if (record.orderCode) this.prefetchedPdfBytes.delete(codeKey);
     } else {
@@ -1093,32 +1438,52 @@ export class PrintBroker {
         this.prefetchedPdfBytes.delete(idKey);
         if (record.orderCode) this.prefetchedPdfBytes.delete(codeKey);
       }
-      cached = { bytes: await this.fetchPdfBytes(record) };
+      try {
+        cached = { bytes: await this.fetchPdfBytes(record) };
+      } catch (error) {
+        return { ok: false, stage: 'pdf-fetch', error: error?.message || 'Không tải được PDF vận đơn từ Sapo.' };
+      }
+    }
+    const pdfFetchMs = Date.now() - pdfFetchStarted;
+
+    if (this.busy) {
+      return { ok: false, code: 'AGENT_BUSY', stage: 'dispatch', error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' };
     }
 
     const binary = cached.bytes;
     const pdfBuffer = binary.buffer.slice(binary.byteOffset, binary.byteOffset + binary.byteLength);
-    return await new Promise(resolve => {
-      const timer = setTimeout(() => {
-        this.pending.delete(requestId);
-        resolve({ ok: false, error: 'Print Agent không phản hồi. Không tự động gửi lại để tránh in trùng.' });
-      }, 45000);
-      this.pending.set(requestId, { resolve, timer });
-      try {
-        agent.send(JSON.stringify({
-          type: 'print-original-binary',
-          requestId,
-          orderCode: record.orderCode || record.orderId,
-          fileName: `sapo-${record.orderCode || record.orderId}.pdf`,
-          pdfBytesLength: binary.byteLength
-        }));
-        agent.send(pdfBuffer);
-      } catch (_) {
-        clearTimeout(timer);
-        this.pending.delete(requestId);
-        resolve({ ok: false, error: 'Kết nối với Print Agent bị gián đoạn.' });
-      }
-    });
+    const supportsAck = semverAtLeast(agentInfo.version, 2, 4, 0);
+    this.busy = true;
+    try {
+      const result = await this.awaitAgentResponse(agent, requestId, {
+        ackTimeoutMs: AGENT_ACK_TIMEOUT_MS,
+        totalTimeoutMs: 45000,
+        supportsAck,
+        totalTimeoutError: 'Print Agent không phản hồi. Không tự động gửi lại để tránh in trùng.',
+        sendFn: () => {
+          agent.send(JSON.stringify({
+            type: 'print-original-binary',
+            requestId,
+            jobId: jobId || requestId,
+            orderCode: record.orderCode || record.orderId,
+            fileName: `sapo-${record.orderCode || record.orderId}.pdf`,
+            pdfBytesLength: binary.byteLength
+          }));
+          agent.send(pdfBuffer);
+        }
+      });
+      return {
+        ...result,
+        timings: {
+          ...(result.timings || {}),
+          pdfFetchMs,
+          pdfPrefetched: prefetched,
+          pdfBytes: binary.byteLength
+        }
+      };
+    } finally {
+      this.busy = false;
+    }
   }
 
   async webSocketMessage(socket, message) {
@@ -1146,20 +1511,46 @@ export class PrintBroker {
       }
       return;
     }
+    if (data.type === 'print-ack' && data.requestId) {
+      const entry = this.pending.get(String(data.requestId));
+      if (entry) {
+        if (!entry.acked) {
+          entry.acked = true;
+          entry.ackMs = Date.now() - entry.dispatchStarted;
+          if (entry.ackTimer) { clearTimeout(entry.ackTimer); entry.ackTimer = null; }
+        }
+        if (data.stage) entry.stage = String(data.stage);
+      }
+      return;
+    }
     if ((data.type === 'print-result' || data.type === 'print-original-result' || data.type === 'print-qr-result') && data.requestId) {
       const entry = this.pending.get(String(data.requestId));
       if (!entry) return;
-      clearTimeout(entry.timer);
-      this.pending.delete(String(data.requestId));
-      entry.resolve({ ok: Boolean(data.ok), message: String(data.message || ''), error: data.ok ? undefined : String(data.error || 'Không thể gửi lệnh đến máy in.'), printerName: String(data.printerName || '') });
+      const payload = {
+        ok: Boolean(data.ok),
+        stage: data.stage ? String(data.stage) : undefined,
+        message: String(data.message || ''),
+        error: data.ok ? undefined : String(data.error || 'Không thể gửi lệnh đến máy in.'),
+        printerName: String(data.printerName || ''),
+        duplicatePrevented: Boolean(data.duplicatePrevented),
+        timings: data.timings && typeof data.timings === 'object' ? data.timings : undefined
+      };
+      if (entry.complete) entry.complete(payload);
+      else {
+        clearTimeout(entry.timer);
+        this.pending.delete(String(data.requestId));
+        entry.resolve(payload);
+      }
     }
   }
 
   async webSocketClose(socket) {
+    this.failPendingForSocket(socket);
     try { socket.close(); } catch (_) {}
   }
 
   async webSocketError(socket) {
+    this.failPendingForSocket(socket);
     try { socket.close(); } catch (_) {}
   }
 }
