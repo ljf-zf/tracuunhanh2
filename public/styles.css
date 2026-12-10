@@ -93,17 +93,21 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
 .order-address{display:none!important}
 
 
-/* Keep the order status badge on the same row as the order code. */
+/* Keep order code, order status, and ASCAM packing badge on ONE non-wrapping row with auto-scaling code. */
 .order-heading{flex:1;min-width:0}
-.order-code-row{display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap}
-.order-code-row .order-code{min-width:0}
-.order-code-row .order-status{flex:0 0 auto;margin-top:0;white-space:nowrap}
-.order-code-row .pack-status{flex:0 0 auto;display:inline-flex;align-items:center;margin-top:0;padding:5px 9px;border-radius:8px;font-size:11px;font-weight:800;white-space:nowrap}
+.order-top{align-items:center;gap:6px}
+.order-code-row{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:nowrap}
+.order-code-row .order-code{flex:0 1 auto;min-width:0;font-size:clamp(11.5px,3.15vw,16px);line-height:1.2;letter-spacing:-.35px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.order-code-row .order-status{flex:0 0 auto;margin-top:0;white-space:nowrap;font-size:10px;padding:3px 6px}
+.order-code-row .pack-status{flex:0 0 auto;display:inline-flex;align-items:center;margin-top:0;padding:3px 6px;border-radius:8px;font-size:10px;font-weight:800;white-space:nowrap}
 .pack-status.packed{background:#dcfce7;color:#15803d}
-.pack-status.packing{background:#fef3c7;color:#b45309}
-.pack-status.unpacked{background:#f3f4f6;color:#6b7280}
-.order-top{align-items:flex-start}
-@media(max-width:380px){
-  .order-code-row{gap:6px}
-  .order-code-row .order-status,.order-code-row .pack-status{font-size:10px;padding:4px 7px}
+.pack-status.unpacked{background:#fef3c7;color:#b45309}
+.pack-status.packing{background:#f1f3f1;color:#66736a}
+.order-meta-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;font-size:11px;color:#78847b;line-height:1.35}
+.order-meta-row .order-date{margin-top:0;font-size:inherit;color:#8a968e;white-space:nowrap}
+.order-meta-row .meta-sep{color:#c0cac3}
+.order-meta-row .tracking-code{margin-top:0;font-size:inherit;font-weight:600;color:#64746b}
+@media(max-width:519px){
+  .order-top .carrier{font-size:10px;padding:4px 7px;white-space:nowrap}
+  .order-meta-row{font-size:10.5px;gap:5px}
 }

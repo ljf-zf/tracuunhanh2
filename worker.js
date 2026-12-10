@@ -6,7 +6,7 @@ const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.5.0';
+const WORKER_VERSION = '2.5.1';
 const AGENT_FRESH_MS = 90000;
 const AGENT_ACK_TIMEOUT_MS = 4500;
 const COMPLETED_JOB_TTL_MS = 5 * 60 * 1000;
@@ -1164,6 +1164,7 @@ export class PrintBroker {
         lastSeen: lastSeen || null,
         agentVersion: String(latest.agentVersion || ''),
         agentFresh,
+        ascamConnected: Boolean(agentFresh && latest.ascamConnected),
         busy: this.busy
       });
     }
@@ -1547,7 +1548,9 @@ export class PrintBroker {
     try { data = JSON.parse(typeof message === 'string' ? message : new TextDecoder().decode(message)); }
     catch { return; }
     const attachment = socket.deserializeAttachment() || {};
-    socket.serializeAttachment({ ...attachment, lastSeen: Date.now(), agentVersion: String(data.agentVersion || attachment.agentVersion || '') });
+    const nextAscam = typeof data.ascamConnected === 'boolean' ? data.ascamConnected : Boolean(attachment.ascamConnected);
+    socket.serializeAttachment({ ...attachment, lastSeen: Date.now(), agentVersion: String(data.agentVersion || attachment.agentVersion || ''), ascamConnected: nextAscam });
+    if (data.type === 'ascam-status') return;
     if (data.type === 'ping') {
       try { socket.send(JSON.stringify({ type: 'pong', at: Date.now() })); } catch (_) {}
       return;

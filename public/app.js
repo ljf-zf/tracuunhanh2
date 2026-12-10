@@ -14,6 +14,7 @@ let scannerOpen = false;
 let scannerOpening = false;
 let scannerIdleTimer = null;
 let lastScanAt = 0;
+let scanArmAt = 0;
 let barcodeDetector = null;
 const SCANNER_KEEP_WARM_MS = 25000;
 const SCAN_INTERVAL_MS = 90;
@@ -71,11 +72,13 @@ function renderOrders(data) {
             <span class="order-status ${statusClass}">${escapeHtml(order.statusLabel || order.status || 'Chưa rõ trạng thái')}</span>
             <span class="pack-status hidden" data-pack-key="${escapeHtml(key)}"></span>
           </div>
-          <div class="order-date">${escapeHtml(fmtDate(order.createdAt))}</div>
         </div>
         <span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(order.carrier || 'Chưa xác định')}</span>
       </div>
-      ${order.trackingCode ? `<div class="tracking-code">Mã vận đơn: ${escapeHtml(order.trackingCode)}</div>` : ''}
+      <div class="order-meta-row">
+        <span class="order-date">${escapeHtml(fmtDate(order.createdAt))}</span>
+        ${order.trackingCode ? `<span class="meta-sep">·</span><span class="tracking-code">Mã vận đơn: ${escapeHtml(order.trackingCode)}</span>` : ''}
+      </div>
       ${items}
       <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">In QR</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">In bill</button></div>
     </article>`;
@@ -181,18 +184,25 @@ async function updatePrinterStatus() {
     const data = await response.json().catch(() => ({}));
     const connected = response.ok && Boolean(data.connected);
     const bridgeConnected = response.ok && Boolean(data.bridgeConnected);
+    const ascamConnected = response.ok && Boolean(data.ascamConnected);
     const version = String(data.agentVersion || '');
-    lastPrinterState = { connected, bridgeConnected, agentVersion: version, checkedAt: Date.now() };
+    lastPrinterState = { connected, bridgeConnected, ascamConnected, agentVersion: version, checkedAt: Date.now() };
     indicator.className = 'printer-status';
     const agentDot = indicator.querySelector('.printer-agent-dot');
     const bridgeDot = indicator.querySelector('.printer-bridge-dot');
+    const ascamDot = indicator.querySelector('.printer-ascam-dot');
     agentDot.classList.toggle('connected', connected);
     agentDot.classList.toggle('disconnected', !connected);
     bridgeDot.classList.toggle('connected', bridgeConnected);
     bridgeDot.classList.toggle('disconnected', !bridgeConnected);
+    if (ascamDot) {
+      ascamDot.classList.toggle('connected', ascamConnected);
+      ascamDot.classList.toggle('disconnected', !ascamConnected);
+      ascamDot.title = ascamConnected ? 'ASCAM đã kết nối' : 'ASCAM chưa kết nối';
+    }
     agentDot.title = connected ? `Máy in đã kết nối${version ? ' · Agent v' + version : ''}` : 'Máy in chưa kết nối';
     bridgeDot.title = bridgeConnected ? 'Sapo Bridge đã kết nối' : 'Sapo Bridge chưa kết nối';
-    indicator.setAttribute('aria-label', `${agentDot.title}; ${bridgeDot.title}`);
+    indicator.setAttribute('aria-label', `${agentDot.title}; ${bridgeDot.title}${ascamDot ? '; ' + ascamDot.title : ''}`);
   } catch (_) {
     indicator.className = 'printer-status';
     for (const dot of indicator.querySelectorAll('.printer-dot')) { dot.classList.remove('connected'); dot.classList.add('disconnected'); }
@@ -513,15 +523,15 @@ async function stopScanner(releaseNow = false) {
     releaseCameraHardware();
     return;
   }
-  const video = $('qr-video');
-  if (video) { try { video.pause(); } catch (_) {} }
+  // Keep video stream live while hidden during short keep-warm window so resuming never flashes a stale frozen frame.
   if (scannerIdleTimer) clearTimeout(scannerIdleTimer);
   scannerIdleTimer = setTimeout(releaseCameraHardware, SCANNER_KEEP_WARM_MS);
 }
 async function scanFrame(now = 0) {
   if (!scannerOpen) return;
   const video = $('qr-video');
-  if (!barcodeDetector || !video || video.readyState < 2 || (now && now - lastScanAt < SCAN_INTERVAL_MS)) {
+  const ts = now || performance.now();
+  if (!barcodeDetector || !video || video.readyState < 2 || ts < scanArmAt || ts - lastScanAt < SCAN_INTERVAL_MS) {
     scannerFrame = requestAnimationFrame(scanFrame);
     return;
   }
@@ -585,6 +595,7 @@ async function startScanner() {
     }
     scannerOpen = true;
     lastScanAt = 0;
+    scanArmAt = performance.now() + 260;
     setStatus('Đưa mã QR vào giữa khung hình để tự động tra cứu.');
     scannerFrame = requestAnimationFrame(scanFrame);
   } catch (error) {
