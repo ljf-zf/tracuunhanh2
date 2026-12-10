@@ -93,7 +93,7 @@ function applyPackBadge(key, info) {
   if (!info || !info.state) return;
   const el = document.querySelector(`[data-pack-key="${CSS.escape(String(key))}"]`);
   if (!el) return;
-  const label = info.state === 'packed' ? 'Đã gói' : info.state === 'packing' ? 'Đang gói' : 'Chưa gói';
+  const label = info.state === 'packed' ? 'Đã đóng gói' : info.state === 'packing' ? 'Đang gói' : 'Chưa đóng gói';
   el.textContent = label;
   el.className = `pack-status ${info.state}`;
   if (info.station || info.endedAt) {
@@ -488,7 +488,7 @@ async function search(query, { force = false } = {}) {
     }
     renderOrders(finalView);
     const totalMs = Math.round(performance.now() - searchStarted);
-    const modeNote = finalData?.searchMode === 'server-query' ? ' · tìm trực tiếp' : (finalData?.cached || finalData?.searchMode === 'cache-sweep' ? ' · cache' : '');
+    const modeNote = finalData?.searchMode === 'server-query' ? '' : (finalData?.cached || finalData?.searchMode === 'cache-sweep' ? ' · cache' : '');
     setStatus(`Đã tìm ${finalOrders.length} đơn · đã kiểm tra ${scanned} đơn (${totalMs} ms${modeNote}).`);
   } catch (error) {
     if (error.name !== 'AbortError' && runId === activeSearchRun) {
