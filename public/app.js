@@ -366,11 +366,11 @@ async function printOriginalOrder(orderKey, button) {
   try {
     const preparing = originalPreparePromises.get(String(orderKey));
     if (preparing) {
-      const prepared = await preparing;
-      if (!prepared) {
-        // Pre-warm can time out while the Sapo notification is still arriving.
-        // Fall through to the direct route: Print Broker checks its PDF cache first
-        // and can dispatch a late-arriving PDF without making the operator click twice.
+      const prepared = await Promise.race([
+        preparing,
+        new Promise(resolve => setTimeout(() => resolve('timeout'), 2500))
+      ]);
+      if (prepared !== true) {
         setStatus('Đang hoàn tất lấy vận đơn từ Sapo…');
       }
     }
@@ -461,9 +461,9 @@ async function search(query, { force = false } = {}) {
         hasMore: Boolean(data.nextPage),
         partial: Boolean(data.partial && !data.nextPage)
       };
-      renderOrders(view);
       nextPage = data.nextPage || null;
       if (nextPage) {
+        renderOrders(view);
         const elapsed = ((performance.now() - requestStarted) / 1000).toFixed(1);
         setStatus(orders.length
           ? `Đã tìm thấy ${orders.length} đơn · đang quét sâu hơn (${scanned} đơn, ${elapsed}s lượt vừa rồi)…`

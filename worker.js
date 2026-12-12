@@ -6,7 +6,7 @@ const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.5.1';
+const WORKER_VERSION = '2.5.2';
 const AGENT_FRESH_MS = 90000;
 const AGENT_ACK_TIMEOUT_MS = 4500;
 const COMPLETED_JOB_TTL_MS = 5 * 60 * 1000;
@@ -1259,6 +1259,10 @@ export class PrintBroker {
       try { body = await request.json(); } catch { return json({ ok: false, error: 'Dữ liệu yêu cầu không hợp lệ.' }, 400); }
       const orderId = String(body.orderId || '');
       const orderCode = String(body.orderCode || '');
+      const ramCached = (orderId && this.prefetchedPdfBytes.get(`id:${orderId}`)) || (orderCode && this.prefetchedPdfBytes.get(`code:${orderCode}`));
+      if (ramCached && ramCached.expires > Date.now() && ramCached.bytes?.byteLength) {
+        return json({ ok: true, prepared: true, cached: true, message: 'PDF đã sẵn sàng trong bộ nhớ.' });
+      }
       let record = orderId ? await this.state.storage.get(`sapo-print-id:${orderId}`) : null;
       if (!record && orderCode) record = await this.state.storage.get(`sapo-print-code:${orderCode}`);
       if (record && validSapoPdfUrl(record.pdfUrl)) {
@@ -1278,7 +1282,7 @@ export class PrintBroker {
         const timer = setTimeout(() => {
           this.pendingPrepare.delete(requestId);
           resolve({ ok: false, prepared: false, error: 'Sapo chưa tạo PDF kịp thời. Có thể tiếp tục bấm in để thử lại.' });
-        }, 45000);
+        }, 8000);
         this.pendingPrepare.set(requestId, { requestId, orderId, orderCode, resolve, timer });
         try { bridge.send(JSON.stringify({ type: 'trigger-sapo-print', requestId, orderId, orderCode })); }
         catch (_) {
