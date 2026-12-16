@@ -6,7 +6,7 @@ const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.5.2';
+const WORKER_VERSION = '2.5.3';
 const AGENT_FRESH_MS = 90000;
 const AGENT_ACK_TIMEOUT_MS = 4500;
 const COMPLETED_JOB_TTL_MS = 5 * 60 * 1000;
@@ -126,32 +126,146 @@ function orderCodeCandidates(o) {
     .filter(v => v !== undefined && v !== null && String(v).trim() !== '').map(String);
 }
 
+function parseTimestampMs(raw) {
+  if (raw === undefined || raw === null || raw === '') return 0;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    return raw < 1e11 ? Math.round(raw * 1000) : Math.round(raw);
+  }
+  const text = String(raw).trim();
+  if (!text) return 0;
+  if (/^\d{9,13}(\.\d+)?$/.test(text)) {
+    const num = Number(text);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return num < 1e11 ? Math.round(num * 1000) : Math.round(num);
+  }
+  const parsed = Date.parse(text);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 function getOrderDate(o) {
-  const raw = o.created_at || o.createdAt || o.order_created_at || o.issued_at || o.updated_at || o.updatedAt || '';
-  const t = Date.parse(raw);
-  return Number.isFinite(t) ? t : 0;
+  const candidates = [o.created_at, o.createdAt, o.order_created_at, o.issued_at, o.create_time, o.created_on, o.updated_at, o.updatedAt];
+  for (const raw of candidates) {
+    const ts = parseTimestampMs(raw);
+    if (ts > 0) return ts;
+  }
+  return 0;
+}
+
+function normalizeCarrierName(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const norm = normalizeSearch(text);
+  if (!norm || /^(chua xac dinh|unknown|none|null|n a|khong ro|chua co)$/.test(norm)) return '';
+  if (/spx instant|shopee.*instant|hoa toc/.test(norm)) return text.length <= 20 ? text : 'Hỏa tốc';
+  if (/spx|shopee express|shopee xpress/.test(norm)) return 'SPX';
+  if (/green sm|greensm|xanh sm/.test(norm)) return 'Green SM';
+  if (/grabexpress|grab express/.test(norm)) return 'GrabExpress';
+  if (/giao hang nhanh|\bghn\b/.test(norm)) return 'GHN';
+  if (/giao hang tiet kiem|\bghtk\b/.test(norm)) return 'GHTK';
+  if (/viettel post|viettelpost|\bvtp\b/.test(norm)) return 'Viettel Post';
+  if (/j t|jt express|jandtexpress/.test(norm)) return 'J&T';
+  if (/ninja van|ninjavan/.test(norm)) return 'Ninja Van';
+  if (/best express/.test(norm)) return 'BEST';
+  if (/lazada express|\blex\b/.test(norm)) return 'LEX';
+  if (/vnpost|vietnam post|buu dien/.test(norm)) return 'VNPost';
+  return text;
+}
+
+function carrierFromTracking(tracking) {
+  const code = String(tracking || '').trim().toUpperCase();
+  if (!code) return '';
+  if (/^SPX/.test(code)) return 'SPX';
+  if (/^GHN/.test(code)) return 'GHN';
+  if (/^GHTK/.test(code)) return 'GHTK';
+  if (/^(VTP|VT)/.test(code)) return 'Viettel Post';
+  if (/^JT/.test(code)) return 'J&T';
+  if (/^LEX/.test(code)) return 'LEX';
+  if (/^(NVN|NINJA)/.test(code)) return 'Ninja Van';
+  if (/^BEST/.test(code)) return 'BEST';
+  if (/^(EMS|VN\d)/.test(code)) return 'VNPost';
+  return '';
 }
 
 function getCarrier(o) {
+  const listContainers = [
+    ...(Array.isArray(o.fulfillments) ? o.fulfillments : []),
+    ...(Array.isArray(o.packages) ? o.packages : []),
+    ...(Array.isArray(o.shipping_packages) ? o.shipping_packages : []),
+    ...(Array.isArray(o.shipments) ? o.shipments : [])
+  ].filter(Boolean);
   const candidates = [
-    o.shipping_provider_name, o.shipping_provider, o.shipping_carrier, o.carrier_name, o.carrier,
+    o.shipping_provider_name, o.shipping_provider, o.shipping_carrier, o.shipping_carrier_name,
+    o.channel_shipping_carrier, o.carrier_name, o.carrier, o.delivery_service_provider_name,
     o.delivery_partner, o.shipping_company, o.transport_name, o.shipper_name, o.fulfillment_provider,
-    o.shipping && (o.shipping.provider_name || o.shipping.carrier || o.shipping.name),
-    o.shipping_info && (o.shipping_info.provider_name || o.shipping_info.carrier_name || o.shipping_info.name),
+    o.logistic_name, o.logistics_name, o.shipping_method_name, o.shipping_service_name,
+    o.shipping && (o.shipping.provider_name || o.shipping.carrier_name || o.shipping.carrier || o.shipping.name),
+    o.shipping_info && (o.shipping_info.provider_name || o.shipping_info.carrier_name || o.shipping_info.carrier || o.shipping_info.name),
     o.shipping_method && (o.shipping_method.name || o.shipping_method.title),
-    o.shipping_package && (o.shipping_package.shipping_provider_name || o.shipping_package.carrier_name)
+    o.shipping_package && (o.shipping_package.shipping_provider_name || o.shipping_package.carrier_name || o.shipping_package.shipping_carrier),
+    o.shipment && (o.shipment.shipping_provider_name || o.shipment.carrier_name || o.shipment.provider_name),
+    o.delivery_info && (o.delivery_info.shipping_provider_name || o.delivery_info.carrier_name || o.delivery_info.provider_name),
+    ...listContainers.flatMap(item => [
+      item.shipping_provider_name, item.shipping_provider, item.shipping_carrier,
+      item.carrier_name, item.delivery_service_provider_name, item.shipping_method_name,
+      item.logistic_name, item.provider_name
+    ])
   ];
   for (const value of candidates) {
-    if (typeof value === 'string' && value.trim()) return value.trim();
-    if (value && typeof value === 'object') {
-      const name = value.name || value.title || value.code || value.provider_name;
-      if (name) return String(name);
+    if (typeof value === 'string') {
+      const normalized = normalizeCarrierName(value);
+      if (normalized) return normalized;
+    } else if (value && typeof value === 'object') {
+      const name = value.name || value.title || value.provider_name || value.carrier_name || value.code;
+      const normalized = normalizeCarrierName(name);
+      if (normalized) return normalized;
     }
   }
+  const trackingValues = [
+    o.tracking_code, o.tracking_number,
+    ...listContainers.flatMap(item => [item.tracking_code, item.tracking_number])
+  ];
+  for (const tracking of trackingValues) {
+    const byTracking = carrierFromTracking(tracking);
+    if (byTracking) return byTracking;
+  }
   const raw = JSON.stringify(o).toLowerCase();
-  const known = [['green sm','Green SM'],['greensm','Green SM'],['grabexpress','GrabExpress'],['grab','Grab'],['be delivery','be'],['bedelivery','be'],['befood','be'],['spx','SPX'],['shopee express','SPX'],['ahamove','Ahamove'],['lalamove','Lalamove'],['giao hang nhanh','GHN'],['ghn','GHN'],['giao hang tiet kiem','GHTK'],['ghtk','GHTK'],['viettel post','Viettel Post'],['j&t','J&T'],['jt express','J&T']];
+  const known = [
+    ['green sm', 'Green SM'], ['greensm', 'Green SM'], ['xanh sm', 'Green SM'],
+    ['grabexpress', 'GrabExpress'], ['grab', 'Grab'],
+    ['be delivery', 'be'], ['bedelivery', 'be'], ['befood', 'be'],
+    ['spx instant', 'SPX Instant'], ['spx express', 'SPX'], ['shopee express', 'SPX'], ['shopee xpress', 'SPX'], ['spx', 'SPX'],
+    ['ahamove', 'Ahamove'], ['lalamove', 'Lalamove'],
+    ['giao hang nhanh', 'GHN'], ['ghn', 'GHN'],
+    ['giao hang tiet kiem', 'GHTK'], ['ghtk', 'GHTK'],
+    ['viettel post', 'Viettel Post'], ['viettelpost', 'Viettel Post'],
+    ['j&t', 'J&T'], ['jt express', 'J&T'],
+    ['best express', 'BEST'], ['ninja van', 'Ninja Van'], ['ninjavan', 'Ninja Van'],
+    ['lazada express', 'LEX'], ['vnpost', 'VNPost'], ['vietnam post', 'VNPost'],
+    ['nhat tin', 'Nhất Tín'], ['kerry', 'Kerry']
+  ];
   for (const [needle, label] of known) if (raw.includes(needle)) return label;
-  return 'Chưa xác định';
+
+  const methodText = normalizeSearch([
+    o.shipping_type, o.delivery_type, o.shipment_type, o.service_type,
+    o.channel_shipping_method, o.logistic_type, o.shipping_method
+  ].filter(v => typeof v === 'string').join(' '));
+  if (methodText) {
+    if (/hoa toc|instant|express/.test(methodText)) return 'Hỏa tốc';
+    if (/cong kenh|bulky/.test(methodText)) return 'Hàng cồng kềnh';
+    if (/tiet kiem|economy/.test(methodText)) return 'Tiết kiệm';
+    if (/nhanh|standard/.test(methodText)) return 'Nhanh';
+  }
+
+  const channelText = normalizeSearch([
+    o.channel_type, o.channel_name, o.source, o.platform, o.marketplace, o.channel
+  ].filter(v => typeof v === 'string').join(' '));
+  if (/shopee/.test(channelText)) return 'Shopee';
+  if (/tiktok/.test(channelText)) return 'TikTok';
+  if (/lazada/.test(channelText)) return 'Lazada';
+  if (/tiki/.test(channelText)) return 'Tiki';
+  if (/sendo/.test(channelText)) return 'Sendo';
+  return 'Chờ ĐVVC';
 }
 
 function getItems(o) {
@@ -162,7 +276,8 @@ function getItems(o) {
     const name = item.item_name || item.product_name || item.name || item.title || item.variation_name || product.name || product.title || product.item_name || 'Sản phẩm chưa có tên';
     const variant = item.variation_name || item.variant_name || item.variant_title || '';
     const qty = Number(item.quantity ?? item.qty ?? item.amount ?? item.ordered_quantity ?? 0);
-    return { name: String(name), variant: variant && String(variant) !== String(name) ? String(variant) : '', quantity: Number.isFinite(qty) ? qty : 0, sku: item.sku || product.sku || '', unitPrice: firstNumber(item.unit_price, item.price, item.sale_price, item.price_after_discount), lineTotal: firstNumber(item.line_total, item.total_price, item.final_amount, item.amount) };
+    const sku = firstText(item.sku, item.item_sku, item.model_sku, item.variation_sku, product.sku);
+    return { name: String(name), variant: variant && String(variant) !== String(name) ? String(variant) : '', quantity: Number.isFinite(qty) ? qty : 0, sku, unitPrice: firstNumber(item.unit_price, item.price, item.sale_price, item.price_after_discount), lineTotal: firstNumber(item.line_total, item.total_price, item.final_amount, item.amount) };
   });
 }
 
@@ -245,12 +360,14 @@ function getPrintFields(o) {
 function mapOrder(o) {
   const codes = orderCodeCandidates(o);
   const fullCode = String(o.channel_order_number || o.sapo_order_code || o.order_code || o.code || o.order_number || codes[0] || 'Không rõ mã');
+  const createdTs = getOrderDate(o);
+  const rawCreated = o.created_at || o.createdAt || o.order_created_at || o.issued_at || o.create_time || '';
   return {
     id: String(o.id || o.order_id || fullCode),
     code: fullCode,
     trackingCode: String(o.tracking_code || o.tracking_number || ''),
-    createdAt: o.created_at || o.createdAt || o.order_created_at || o.issued_at || '',
-    createdTs: getOrderDate(o),
+    createdAt: createdTs ? new Date(createdTs).toISOString() : rawCreated,
+    createdTs,
     carrier: getCarrier(o),
     address: getAddress(o),
     ...getPrintFields(o),
@@ -350,13 +467,30 @@ async function waitUnlessAborted(ms, signal) {
 }
 function indexRawOrder(raw) {
   const normCodes = orderCodeCandidates(raw).map(normalizeSearch).filter(Boolean);
+  const normSkus = [];
+  const compactSkus = [];
+  const seenSku = new Set();
+  for (const item of getItems(raw)) {
+    const normSku = normalizeSearch(item.sku);
+    if (!normSku || seenSku.has(normSku)) continue;
+    seenSku.add(normSku);
+    normSkus.push(normSku);
+    const compact = normSku.replace(/\s+/g, '');
+    if (compact) compactSkus.push(compact);
+  }
   const normAddress = normalizeSearch(getAddress(raw));
-  return { raw, normCodes, normAddress };
+  return { raw, normCodes, normSkus, compactSkus, normAddress };
 }
 
 function matchIndexedOrder(entry, normalizedQuery) {
   const codeMatch = entry.normCodes.some(value => value.includes(normalizedQuery));
   if (codeMatch) return { matched: true, matchedBy: 'code', exact: entry.normCodes.some(value => value === normalizedQuery) };
+  const compactQuery = normalizedQuery.replace(/\s+/g, '');
+  const skuMatch = Boolean(
+    entry.normSkus && entry.normSkus.length &&
+    (entry.normSkus.includes(normalizedQuery) || (compactQuery.length >= 2 && entry.compactSkus.includes(compactQuery)))
+  );
+  if (skuMatch) return { matched: true, matchedBy: 'sku', exact: false };
   const addressMatch = Boolean(entry.normAddress && entry.normAddress.includes(normalizedQuery));
   return { matched: addressMatch, matchedBy: 'address', exact: false };
 }
@@ -585,8 +719,15 @@ async function syncSapoAuth(request, env) {
 function orderMatchesQuery(order, normalizedQuery) {
   const codes = [order.code, order.trackingCode].filter(Boolean);
   const codeMatch = codes.some(value => normalizeSearch(value).includes(normalizedQuery));
-  const addressMatch = order.address && normalizeSearch(order.address).includes(normalizedQuery);
-  return { matched: Boolean(codeMatch || addressMatch), matchedBy: codeMatch ? 'code' : 'address' };
+  if (codeMatch) return { matched: true, matchedBy: 'code' };
+  const compactQuery = normalizedQuery.replace(/\s+/g, '');
+  const skuMatch = Array.isArray(order.items) && order.items.some(item => {
+    const normSku = normalizeSearch(item?.sku);
+    return Boolean(normSku && (normSku === normalizedQuery || (compactQuery.length >= 2 && normSku.replace(/\s+/g, '') === compactQuery)));
+  });
+  if (skuMatch) return { matched: true, matchedBy: 'sku' };
+  const addressMatch = Boolean(order.address && normalizeSearch(order.address).includes(normalizedQuery));
+  return { matched: addressMatch, matchedBy: 'address' };
 }
 function orderHasExactCode(rawOrder, normalizedQuery) {
   return orderCodeCandidates(rawOrder).some(value => normalizeSearch(value) === normalizedQuery);
@@ -596,7 +737,7 @@ async function searchOrders(request, env) {
   const url = new URL(request.url);
   const query = String(url.searchParams.get('q') || url.searchParams.get('last4') || '').normalize('NFC').trim();
   const normalizedQuery = normalizeSearch(query);
-  if (normalizedQuery.length < 2) return json({ error: 'Nhập ít nhất 2 ký tự của mã đơn, mã vận đơn hoặc địa chỉ giao hàng.', code: 'QUERY_TOO_SHORT' }, 400);
+  if (normalizedQuery.length < 2) return json({ error: 'Nhập ít nhất 2 ký tự của mã đơn, mã vận đơn, SKU hoặc địa chỉ giao hàng.', code: 'QUERY_TOO_SHORT' }, 400);
   if (query.length > 100) return json({ error: 'Từ khóa quá dài.', code: 'QUERY_TOO_LONG' }, 400);
   const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'hot';
   const maxPages = Math.max(1, Math.min(MAX_PAGES_HARD_LIMIT, Number(env.MAX_PAGES || MAX_PAGES_DEFAULT)));

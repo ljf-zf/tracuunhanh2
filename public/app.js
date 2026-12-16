@@ -39,11 +39,36 @@ function setStatus(text = '', kind = '') {
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 }
+function parseClientDate(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    return new Date(value < 1e11 ? Math.round(value * 1000) : value);
+  }
+  const text = String(value).trim();
+  if (!text) return null;
+  if (/^\d{9,13}(\.\d+)?$/.test(text)) {
+    const num = Number(text);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return new Date(num < 1e11 ? Math.round(num * 1000) : num);
+  }
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 function fmtDate(value) {
-  if (!value) return 'Không có thời gian';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('vi-VN', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }).format(date);
+  const date = parseClientDate(value);
+  if (!date) return 'Không có thời gian';
+  const parts = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour12: false
+  }).formatToParts(date);
+  const get = type => parts.find(p => p.type === type)?.value || '';
+  return `${get('hour')}:${get('minute')} ${get('day')}/${get('month')}/${get('year')}`;
 }
 function renderOrders(data) {
   $('result-count').textContent = `${data.count} đơn`;
@@ -53,13 +78,14 @@ function renderOrders(data) {
   if (!data.orders.length) {
     results.innerHTML = data.hasMore
       ? `<div class="empty-state"><div class="empty-icon">⌕</div><strong>Đang tìm sâu hơn trong lịch sử…</strong><br>Đã quét ${Number(data.scanned) || 0} đơn. Hệ thống đang tiếp tục tìm các đơn cũ hơn.</div>`
-      : `<div class="empty-state"><div class="empty-icon">⌕</div><strong>Chưa tìm thấy đơn phù hợp</strong><br>Đã kiểm tra ${Number(data.scanned) || 0} đơn. Thử mã đơn hoặc mã vận đơn khác.</div>`;
+      : `<div class="empty-state"><div class="empty-icon">⌕</div><strong>Chưa tìm thấy đơn phù hợp</strong><br>Đã kiểm tra ${Number(data.scanned) || 0} đơn. Thử mã đơn, mã vận đơn hoặc nhập đúng SKU khác.</div>`;
     return;
   }
   results.innerHTML = data.orders.map(order => {
     const key = String(order.id || order.code);
     currentOrders.set(key, order);
-    const carrierUnknown = !order.carrier || order.carrier === 'Chưa xác định';
+    const carrierLabel = order.carrier && order.carrier !== 'Chưa xác định' ? order.carrier : 'Chờ ĐVVC';
+    const carrierUnknown = carrierLabel === 'Chờ ĐVVC';
     const statusClass = order.statusKey === 'cancelled' ? 'cancelled' : order.statusKey === 'delivered' ? 'delivered' : order.statusKey === 'shipping' ? 'shipping' : 'other';
     const items = order.items && order.items.length
       ? order.items.map(item => `<div class="product-row"><div class="product-main"><div class="sku-line"><span class="product-sku">${item.sku ? escapeHtml(item.sku) : 'Chưa có SKU'}</span><span class="qty">× ${Number(item.quantity) || 0}</span></div><div class="product-name">${escapeHtml(item.name)}${item.variant ? ` · ${escapeHtml(item.variant)}` : ''}</div></div></div>`).join('')
@@ -73,7 +99,7 @@ function renderOrders(data) {
             <span class="pack-status hidden" data-pack-key="${escapeHtml(key)}"></span>
           </div>
         </div>
-        <span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(order.carrier || 'Chưa xác định')}</span>
+        <span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(carrierLabel)}</span>
       </div>
       <div class="order-meta-row">
         <span class="order-date">${escapeHtml(fmtDate(order.createdAt))}</span>
