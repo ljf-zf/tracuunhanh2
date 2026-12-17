@@ -6,7 +6,7 @@ const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.6.0';
+const WORKER_VERSION = '2.6.1';
 const AGENT_FRESH_MS = 90000;
 const AGENT_ACK_TIMEOUT_MS = 4500;
 const COMPLETED_JOB_TTL_MS = 5 * 60 * 1000;
@@ -1004,6 +1004,18 @@ async function handleOriginalPrepareRequest(request, env) {
   });
 }
 
+function formatSkuLinesFromItems(items) {
+  if (!Array.isArray(items)) return [];
+  const lines = [];
+  for (const item of items.slice(0, 30)) {
+    const sku = String(item?.sku || '').replace(/\s+/g, ' ').trim();
+    if (!sku) continue;
+    const qty = Math.max(1, Number(item?.quantity) || 1);
+    lines.push(`${sku} x${qty}`);
+  }
+  return lines;
+}
+
 async function handleOriginalPrintRequest(request, env) {
   if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed.' }, 405);
   let body;
@@ -1012,10 +1024,16 @@ async function handleOriginalPrintRequest(request, env) {
   const orderCode = String(body?.order?.code || body?.orderCode || '').trim();
   if (!orderId && !orderCode) return json({ ok: false, error: 'Thiếu mã đơn hoặc ID đơn hàng.' }, 400);
   if (!env.PRINT_BROKER) return json({ ok: false, error: 'Print Broker chưa được cấu hình.' }, 503);
+  const skuLines = Array.isArray(body?.skuLines)
+    ? body.skuLines.map(s => String(s || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 30)
+    : formatSkuLinesFromItems(body?.order?.items || body?.items);
+  const payload = { orderId, orderCode };
+  if (String(body?.jobId || '').trim()) payload.jobId = String(body.jobId).trim();
+  if (skuLines.length) payload.skuLines = skuLines;
   const id = env.PRINT_BROKER.idFromName('store-printer');
   return env.PRINT_BROKER.get(id).fetch('https://print-broker/request-original', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(String(body?.jobId || '').trim() ? { orderId, orderCode, jobId: String(body.jobId).trim() } : { orderId, orderCode })
+    body: JSON.stringify(payload)
   });
 }
 
@@ -1380,7 +1398,7 @@ export class PrintBroker {
     });
   }
 
-  async waitViaTrigger(orderId, orderCode, bridge, jobId) {
+  async waitViaTrigger(orderId, orderCode, bridge, jobId, skuLines = []) {
     const started = this.ensureSapoTrigger(orderId, orderCode, bridge);
     if (!started.ok) {
       return { ok: false, stage: 'sapo-bridge', error: started.error };
@@ -1393,6 +1411,7 @@ export class PrintBroker {
         orderId,
         orderCode,
         jobId,
+        skuLines,
         resolve,
         timer: null
       };
@@ -1544,7 +1563,7 @@ export class PrintBroker {
             result = { ok: false, stage: 'pdf-fetch', error: prefetchError?.message || 'Không tải được PDF vận đơn từ Sapo.' };
           } else {
             try {
-              result = await this.dispatchPdfRecord(safe, waiter.requestId, waiter.jobId || '');
+              result = await this.dispatchPdfRecord(safe, waiter.requestId, waiter.jobId || '', waiter.skuLines || []);
             } catch (error) {
               result = { ok: false, stage: 'pdf-fetch', error: error?.message || 'Không tải được PDF vận đơn từ Sapo.' };
             }
@@ -1614,6 +1633,9 @@ export class PrintBroker {
       const orderId = String(body.orderId || '');
       const orderCode = String(body.orderCode || '');
       const jobId = String(body.jobId || '').trim();
+      const skuLines = Array.isArray(body.skuLines)
+        ? body.skuLines.map(s => String(s || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 30)
+        : [];
       this.pruneCompletedJobs();
       if (jobId && this.completedJobs.has(jobId)) {
         return json({ ...this.completedJobs.get(jobId).result, duplicatePrevented: true }, 200);
@@ -1631,13 +1653,13 @@ export class PrintBroker {
           if (!record && orderCode) record = await this.state.storage.get(`sapo-print-code:${orderCode}`);
         }
         if (record && validSapoPdfUrl(record.pdfUrl)) {
-          let result = await this.dispatchPdfRecord(record, crypto.randomUUID(), jobId);
+          let result = await this.dispatchPdfRecord(record, crypto.randomUUID(), jobId, skuLines);
           // Self-healing: if a previously cached CDN PDF link expired (pdf-fetch stage), purge and fetch fresh from Sapo once.
           if (!result.ok && result.stage === 'pdf-fetch') {
             this.deleteCachedPdf(orderId, orderCode || record.orderCode);
             if (orderId) await this.state.storage.delete(`sapo-print-id:${orderId}`);
             if (record.orderCode) await this.state.storage.delete(`sapo-print-code:${record.orderCode}`);
-            result = await this.waitViaTrigger(orderId, orderCode, bridge, jobId);
+            result = await this.waitViaTrigger(orderId, orderCode, bridge, jobId, skuLines);
           }
           if (result.ok && jobId) {
             this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
@@ -1647,7 +1669,7 @@ export class PrintBroker {
         }
 
         // Fast path 2 / Single-Flight: Join in-flight prewarm trigger or fire 1 fresh Sapo trigger
-        const result = await this.waitViaTrigger(orderId, orderCode, bridge, jobId);
+        const result = await this.waitViaTrigger(orderId, orderCode, bridge, jobId, skuLines);
         if (result.ok && jobId) {
           this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
         }
@@ -1784,7 +1806,7 @@ export class PrintBroker {
     return new Uint8Array(bytes);
   }
 
-  async dispatchPdfRecord(record, requestId, jobId = '') {
+  async dispatchPdfRecord(record, requestId, jobId = '', skuLines = []) {
     const agentInfo = this.getFreshAgent();
     if (!agentInfo.socket) {
       return { ok: false, code: 'AGENT_OFFLINE', stage: 'dispatch', error: agentInfo.reason === 'stale' ? 'Print Agent bị treo kết nối (quá hạn nhịp tim). Hãy kiểm tra Print Agent rồi thử lại.' : 'Print Agent đã ngắt kết nối.' };
@@ -1831,7 +1853,8 @@ export class PrintBroker {
             jobId: jobId || requestId,
             orderCode: record.orderCode || record.orderId,
             fileName: `sapo-${record.orderCode || record.orderId}.pdf`,
-            pdfBytesLength: binary.byteLength
+            pdfBytesLength: binary.byteLength,
+            skuLines: Array.isArray(skuLines) && skuLines.length ? skuLines : undefined
           }));
           agent.send(pdfBuffer);
         }

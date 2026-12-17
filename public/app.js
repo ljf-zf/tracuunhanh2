@@ -6,6 +6,7 @@ let searchTimer = null;
 let activeController = null;
 let activeSearchRun = 0;
 const originalPrefetchStarted = new Set();
+const preparedOrderKeys = new Set();
 let lastQuery = '';
 let activeScope = 'hot';
 let scannerStream = null;
@@ -106,7 +107,7 @@ function renderOrders(data) {
         ${order.trackingCode ? `<span class="meta-sep">·</span><span class="tracking-code">Mã vận đơn: ${escapeHtml(order.trackingCode)}</span>` : ''}
       </div>
       ${items}
-      <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">In QR</button><button type="button" class="print-original-button" data-print-original="${escapeHtml(key)}">In bill</button></div>
+      <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">In QR</button><button type="button" class="print-original-button${preparedOrderKeys.has(key) ? ' prepared' : ''}" data-print-original="${escapeHtml(key)}">${preparedOrderKeys.has(key) ? 'In bill ⚡' : 'In bill'}</button></div>
     </article>`;
   }).join('');
   // Warm the first visible Sapo PDF while the operator reviews the result.
@@ -376,6 +377,18 @@ const originalPrepareQueue = [];
 let activeOriginalPreparations = 0;
 const MAX_PARALLEL_ORIGINAL_PREPARES = 1;
 
+function markBillPrepared(orderKey) {
+  const key = String(orderKey || '');
+  if (!key) return;
+  preparedOrderKeys.add(key);
+  if (preparedOrderKeys.size > 120) preparedOrderKeys.delete(preparedOrderKeys.keys().next().value);
+  const btn = document.querySelector(`[data-print-original="${CSS.escape(key)}"]`);
+  if (btn && !btn.disabled) {
+    btn.textContent = 'In bill ⚡';
+    btn.classList.add('prepared');
+  }
+}
+
 function pumpOriginalPrepareQueue() {
   while (activeOriginalPreparations < MAX_PARALLEL_ORIGINAL_PREPARES && originalPrepareQueue.length) {
     const task = originalPrepareQueue.shift();
@@ -389,6 +402,7 @@ function pumpOriginalPrepareQueue() {
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.ok || !data.prepared) throw new Error(data.error || 'Chưa chuẩn bị được PDF.');
+        markBillPrepared(task.key);
         task.resolve(true);
       } catch (_) {
         if (originalPreparePromises.get(task.key) === task.promise) originalPreparePromises.delete(task.key);
@@ -431,19 +445,34 @@ async function printOriginalOrder(orderKey, button) {
     const response = await fetch('/api/print-original', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ order: { id: order.id, code: order.code }, jobId })
+      body: JSON.stringify({
+        order: {
+          id: order.id,
+          code: order.code,
+          items: Array.isArray(order.items)
+            ? order.items
+                .filter(it => it && String(it.sku || '').trim())
+                .map(it => ({ sku: String(it.sku).trim(), quantity: Math.max(1, Number(it.quantity) || 1) }))
+            : []
+        },
+        jobId
+      })
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.ok) throw new Error(data.error || `Không in được vận đơn (${response.status}).`);
+    markBillPrepared(orderKey);
     const totalMs = Math.round(performance.now() - sendStarted);
     const t = data.timings || {};
-    const breakdown = [
-      t.sapoWaitMs ? `Sapo ${t.sapoWaitMs}ms` : '',
-      t.pdfFetchMs ? `PDF ${t.pdfFetchMs}ms` : (t.pdfPrefetched ? 'PDF sẵn' : ''),
-      t.totalAgentMs ? `Máy in ${t.totalAgentMs}ms` : ''
-    ].filter(Boolean).join(' · ');
-    statusEl.title = breakdown;
-    setStatus(`Đã gửi vận đơn Sapo của ${order.code} đến ${data.printerName || 'máy in'} (${totalMs} ms).`, 'success');
+    const agentMs = Number(t.totalAgentMs || t.brokerDispatchMs || 0);
+    let timeSummary = `${totalMs} ms`;
+    if (t.sapoWaitMs && t.sapoWaitMs >= 500) {
+      const sapoSec = (t.sapoWaitMs / 1000).toFixed(1);
+      const printSec = (agentMs / 1000).toFixed(1);
+      timeSummary = `${(totalMs / 1000).toFixed(1)}s · Sapo ${sapoSec}s · In ${printSec}s`;
+    } else if (t.pdfPrefetched) {
+      timeSummary = `${totalMs} ms · PDF sẵn`;
+    }
+    setStatus(`Đã gửi vận đơn Sapo của ${order.code} đến ${data.printerName || 'máy in'} (${timeSummary}).`, 'success');
     button.textContent = 'Đã gửi vận đơn';
   } catch (error) {
     setStatus(error.message, 'error');
