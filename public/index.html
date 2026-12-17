@@ -28,11 +28,25 @@
           </section>
           <div class="input-wrap">
             <span aria-hidden="true">⌕</span>
-            <input id="last4" type="search" inputmode="text" maxlength="100" placeholder="Nhập mã đơn, vận đơn hoặc SKU..." autocomplete="off" aria-label="Mã đơn hoặc mã vận đơn" required>
+            <input id="last4" type="search" inputmode="text" maxlength="200" placeholder="Nhập mã đơn, vận đơn hoặc SKU..." autocomplete="off" aria-label="Mã đơn hoặc mã vận đơn" required>
             <button id="clear" type="button" class="clear-button" aria-label="Xóa">×</button>
           </div>
+          <button id="custom-qr-button" class="custom-qr-button" type="button" aria-label="Tạo mã QR từ nội dung ô tìm kiếm" title="Tạo QR bất kỳ"><span>Tạo</span><span>QR</span></button>
           <button id="scan-button" class="scan-button" type="button" aria-label="Quét mã QR">QR</button>
         </form>
+      </section>
+      <section id="custom-qr-panel" class="custom-qr-panel hidden" aria-live="polite">
+        <div class="custom-qr-head">
+          <strong>Mã QR tùy chỉnh</strong>
+          <button id="custom-qr-close" type="button" class="custom-qr-close" aria-label="Đóng">×</button>
+        </div>
+        <div class="custom-qr-preview">
+          <img id="custom-qr-img" alt="Mã QR tùy chỉnh">
+        </div>
+        <div id="custom-qr-text" class="custom-qr-text"></div>
+        <div class="custom-qr-actions">
+          <button id="custom-qr-print" type="button" class="print-button">In QR</button>
+        </div>
       </section>
       <div class="scope-tabs" role="tablist" aria-label="Phạm vi đơn hàng">
         <button type="button" class="scope-tab active" data-scope="hot" role="tab" aria-selected="true">Hỏa tốc</button>

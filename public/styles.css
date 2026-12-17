@@ -113,3 +113,18 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
 }
 
 .print-original-button.prepared{border:1px solid #86efac;background:#f0fdf4;color:#14532d;}
+
+/* Compact vertical Create-QR button (between search input and QR camera button) & preview card */
+.custom-qr-button{flex:0 0 38px;width:38px;height:54px;border:0;border-radius:12px;background:#166534;color:#fff;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:4px 2px;font:800 11px/1.08 inherit;cursor:pointer;box-shadow:0 4px 10px #1665341f;white-space:nowrap}
+.custom-qr-button:active{transform:scale(.97)}
+.custom-qr-button:disabled{opacity:.6;cursor:wait}
+@media(max-width:519px){.search-form{gap:6px}.custom-qr-button{flex:0 0 36px;width:36px;height:50px;font-size:10.5px}.scan-button{flex:0 0 56px;min-width:56px;width:56px}}
+.custom-qr-panel{margin-top:14px;background:#fff;border:1px solid #d7e6da;border-radius:20px;padding:16px;box-shadow:0 6px 20px #15391d0a}
+.custom-qr-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.custom-qr-head strong{font-size:14px;color:#14532d}
+.custom-qr-close{border:0;background:#eef3ef;color:#526157;width:28px;height:28px;border-radius:8px;font-size:18px;line-height:1;cursor:pointer}
+.custom-qr-preview{display:flex;justify-content:center;padding:10px;background:#fff;border:1px solid #eef2ef;border-radius:14px}
+.custom-qr-preview img{width:196px;height:196px;image-rendering:pixelated;display:block}
+.custom-qr-text{margin-top:10px;text-align:center;font-size:15px;font-weight:800;color:#173a24;word-break:break-all;letter-spacing:.3px}
+.custom-qr-actions{display:flex;justify-content:center;margin-top:12px}
+.custom-qr-actions .print-button{min-width:130px}

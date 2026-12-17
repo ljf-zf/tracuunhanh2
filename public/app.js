@@ -320,7 +320,7 @@ async function buildQrLabelBase64(orderCode) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   ctx.font = `bold ${codeFontSize}px Arial, sans-serif`;
-  while (ctx.measureText(codeText).width > page.width - 48 && codeFontSize > 16) {
+  while (ctx.measureText(codeText).width > page.width - 48 && codeFontSize > 12) {
     codeFontSize--;
     ctx.font = `bold ${codeFontSize}px Arial, sans-serif`;
   }
@@ -364,6 +364,113 @@ async function printQrOrder(orderKey, button) {
     const totalMs = Math.round(performance.now() - sendStarted) + genMs;
     setStatus(`Đã gửi QR đơn ${order.code} đến ${data.printerName || 'máy in'} (${totalMs} ms).`, 'success');
     button.textContent = 'Đã gửi QR';
+  } catch (error) {
+    setStatus(error.message || 'Không in được QR.', 'error');
+    button.textContent = originalText;
+    button.disabled = false;
+    updatePrinterStatus();
+  }
+}
+
+let activeCustomQrCode = '';
+
+async function buildQrPreviewDataUrl(text) {
+  const codeText = String(text || '').trim();
+  const qrHost = document.createElement('div');
+  new QRCode(qrHost, {
+    text: codeText,
+    width: 256,
+    height: 256,
+    colorDark: '#000000',
+    colorLight: '#ffffff',
+    correctLevel: QRCode.CorrectLevel.M
+  });
+  const renderedCanvas = qrHost.querySelector('canvas');
+  const renderedImage = qrHost.querySelector('img');
+  if (renderedCanvas) return renderedCanvas.toDataURL('image/png');
+  if (renderedImage && renderedImage.src) {
+    if (!renderedImage.complete) {
+      await new Promise((resolve, reject) => {
+        renderedImage.onload = resolve;
+        renderedImage.onerror = reject;
+      });
+    }
+    return renderedImage.src;
+  }
+  throw new Error('Không tạo được hình QR.');
+}
+
+function hideCustomQrPanel() {
+  const panel = $('custom-qr-panel');
+  if (panel) panel.classList.add('hidden');
+  activeCustomQrCode = '';
+}
+
+async function openCustomQrFromInput() {
+  const input = $('last4');
+  const raw = String(input ? input.value : '').trim();
+  if (!raw) {
+    setStatus('Nhập mã hoặc nội dung bất kỳ vào ô tìm kiếm rồi bấm Tạo QR.', 'error');
+    if (input) input.focus();
+    return;
+  }
+  if (!window.QRCode) {
+    setStatus('Không tải được thư viện tạo QR. Hãy tải lại trang.', 'error');
+    return;
+  }
+  try {
+    const dataUrl = await buildQrPreviewDataUrl(raw);
+    activeCustomQrCode = raw;
+    const panel = $('custom-qr-panel');
+    const img = $('custom-qr-img');
+    const textEl = $('custom-qr-text');
+    const printBtn = $('custom-qr-print');
+    if (img) img.src = dataUrl;
+    if (textEl) textEl.textContent = raw;
+    if (printBtn) {
+      printBtn.disabled = false;
+      printBtn.textContent = 'In QR';
+    }
+    if (panel) panel.classList.remove('hidden');
+    setStatus(`Đã tạo mã QR cho “${raw}”. Bấm In QR nếu muốn in ra giấy.`, 'success');
+  } catch (error) {
+    setStatus(error.message || 'Không tạo được mã QR.', 'error');
+  }
+}
+
+async function printCustomQr(button) {
+  const codeText = String(activeCustomQrCode || ($('last4') ? $('last4').value : '')).trim();
+  if (!codeText) {
+    setStatus('Không có nội dung để in QR.', 'error');
+    return;
+  }
+  if (!window.QRCode) {
+    setStatus('Không tải được thư viện tạo QR. Hãy tải lại trang.', 'error');
+    return;
+  }
+  button.disabled = true;
+  const originalText = button.textContent;
+  button.textContent = 'Đang in QR…';
+  try {
+    setStatus(`Đang tạo QR cho ${codeText}…`);
+    const { imageBase64, genMs } = await buildQrLabelBase64(codeText);
+    const jobId = createJobId('qr-custom', codeText);
+    const sendStarted = performance.now();
+    const response = await fetch('/api/qr-print', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ imageBase64, copies: 1, jobName: `QR-${codeText.slice(0, 40)}`, jobId })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) throw new Error(data.error || data.message || 'Không gửi được lệnh in QR.');
+    const totalMs = Math.round(performance.now() - sendStarted) + genMs;
+    setStatus(`Đã gửi QR “${codeText}” đến ${data.printerName || 'máy in'} (${totalMs} ms).`, 'success');
+    button.textContent = 'Đã gửi QR';
+    setTimeout(() => {
+      button.disabled = false;
+      button.textContent = 'In QR';
+    }, 1200);
   } catch (error) {
     setStatus(error.message || 'Không in được QR.', 'error');
     button.textContent = originalText;
@@ -728,8 +835,12 @@ $('clear').addEventListener('click', () => {
   if (activeController) activeController.abort();
   $('last4').focus();
   resultsSection.classList.add('hidden');
+  hideCustomQrPanel();
   setStatus('');
 });
+if ($('custom-qr-button')) $('custom-qr-button').addEventListener('click', openCustomQrFromInput);
+if ($('custom-qr-close')) $('custom-qr-close').addEventListener('click', hideCustomQrPanel);
+if ($('custom-qr-print')) $('custom-qr-print').addEventListener('click', function () { printCustomQr(this); });
 $('results').addEventListener('pointerover', event => {
   const button = event.target.closest('[data-print-original]');
   if (!button || button.contains(event.relatedTarget)) return;
