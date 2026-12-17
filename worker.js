@@ -6,7 +6,7 @@ const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.5.3';
+const WORKER_VERSION = '2.6.0';
 const AGENT_FRESH_MS = 90000;
 const AGENT_ACK_TIMEOUT_MS = 4500;
 const COMPLETED_JOB_TTL_MS = 5 * 60 * 1000;
@@ -1104,13 +1104,42 @@ export class PrintBroker {
     this.state = state;
     this.env = env;
     this.pending = new Map();
-    this.pendingOriginal = new Map();
-    this.pendingPrepare = new Map();
+    this.inFlightTriggers = new Map();
     this.pendingAscam = new Map();
     this.prefetchedPdfBytes = new Map();
     this.completedJobs = new Map();
     this.inFlightJobs = new Set();
+    this.idleWaiters = [];
     this.busy = false;
+  }
+
+  setBusy(value) {
+    this.busy = Boolean(value);
+    if (!this.busy && this.idleWaiters.length) {
+      const next = this.idleWaiters.shift();
+      next();
+    }
+  }
+
+  waitForPrinterIdle(maxWaitMs = 4000) {
+    if (!this.busy) return Promise.resolve(true);
+    return new Promise(resolve => {
+      let settled = false;
+      const onIdle = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const idx = this.idleWaiters.indexOf(onIdle);
+        if (idx >= 0) this.idleWaiters.splice(idx, 1);
+        resolve(false);
+      }, maxWaitMs);
+      this.idleWaiters.push(onIdle);
+    });
   }
 
   pruneCompletedJobs() {
@@ -1120,6 +1149,100 @@ export class PrintBroker {
     }
     while (this.completedJobs.size > 100) {
       this.completedJobs.delete(this.completedJobs.keys().next().value);
+    }
+  }
+
+  getCachedPdf(orderId, orderCode) {
+    const now = Date.now();
+    const byId = orderId ? this.prefetchedPdfBytes.get(`id:${orderId}`) : null;
+    if (byId && byId.expires > now && byId.bytes?.byteLength) return byId;
+    const byCode = orderCode ? this.prefetchedPdfBytes.get(`code:${orderCode}`) : null;
+    if (byCode && byCode.expires > now && byCode.bytes?.byteLength) return byCode;
+    return null;
+  }
+
+  setCachedPdf(record, bytes) {
+    const entry = { record, bytes, expires: Date.now() + 5 * 60 * 1000 };
+    if (record.orderId) this.prefetchedPdfBytes.set(`id:${record.orderId}`, entry);
+    if (record.orderCode) this.prefetchedPdfBytes.set(`code:${record.orderCode}`, entry);
+    const now = Date.now();
+    if (this.prefetchedPdfBytes.size > 40) {
+      for (const [k, v] of this.prefetchedPdfBytes) {
+        if (v.expires <= now) this.prefetchedPdfBytes.delete(k);
+      }
+      while (this.prefetchedPdfBytes.size > 40) {
+        this.prefetchedPdfBytes.delete(this.prefetchedPdfBytes.keys().next().value);
+      }
+    }
+  }
+
+  deleteCachedPdf(orderId, orderCode) {
+    if (orderId) this.prefetchedPdfBytes.delete(`id:${orderId}`);
+    if (orderCode) this.prefetchedPdfBytes.delete(`code:${orderCode}`);
+  }
+
+  findInFlightTrigger(orderId, orderCode) {
+    for (const trigger of this.inFlightTriggers.values()) {
+      if ((orderId && trigger.orderId === orderId) || (orderCode && trigger.orderCode && trigger.orderCode === orderCode)) {
+        return trigger;
+      }
+    }
+    return null;
+  }
+
+  cleanupTriggerIfOrphan(trigger) {
+    if (!trigger) return;
+    if (trigger.prepareWaiters.size === 0 && trigger.printWaiters.size === 0) {
+      if (trigger.safetyTimer) clearTimeout(trigger.safetyTimer);
+      this.inFlightTriggers.delete(trigger.triggerId);
+    }
+  }
+
+  failTrigger(trigger, errorMessage) {
+    if (!trigger) return;
+    if (trigger.safetyTimer) clearTimeout(trigger.safetyTimer);
+    this.inFlightTriggers.delete(trigger.triggerId);
+    for (const waiter of [...trigger.prepareWaiters]) {
+      clearTimeout(waiter.timer);
+      trigger.prepareWaiters.delete(waiter);
+      waiter.resolve({ ok: false, prepared: false, error: errorMessage });
+    }
+    for (const waiter of [...trigger.printWaiters]) {
+      clearTimeout(waiter.timer);
+      trigger.printWaiters.delete(waiter);
+      waiter.resolve({ ok: false, stage: 'sapo-bridge', error: errorMessage });
+    }
+  }
+
+  ensureSapoTrigger(orderId, orderCode, bridge) {
+    const existing = this.findInFlightTrigger(orderId, orderCode);
+    if (existing) {
+      if (orderId && !existing.orderId) existing.orderId = orderId;
+      if (orderCode && !existing.orderCode) existing.orderCode = orderCode;
+      return { ok: true, trigger: existing, coalesced: true };
+    }
+    const triggerId = crypto.randomUUID();
+    const trigger = {
+      triggerId,
+      orderId,
+      orderCode,
+      bridge,
+      startedAt: Date.now(),
+      prepareWaiters: new Set(),
+      printWaiters: new Set(),
+      safetyTimer: null
+    };
+    trigger.safetyTimer = setTimeout(() => {
+      this.failTrigger(trigger, 'Sapo không trả PDF trong thời gian chờ. Kiểm tra Edge, phiên đăng nhập Sapo và kết nối Bridge.');
+    }, 46000);
+    this.inFlightTriggers.set(triggerId, trigger);
+    try {
+      bridge.send(JSON.stringify({ type: 'trigger-sapo-print', requestId: triggerId, orderId, orderCode }));
+      return { ok: true, trigger, coalesced: false };
+    } catch (_) {
+      clearTimeout(trigger.safetyTimer);
+      this.inFlightTriggers.delete(triggerId);
+      return { ok: false, error: 'Không gửi được yêu cầu tới Sapo Print Bridge.' };
     }
   }
 
@@ -1181,6 +1304,11 @@ export class PrintBroker {
         if (entry.ackTimer) clearTimeout(entry.ackTimer);
         this.pending.delete(reqId);
         entry.resolve(payload);
+      }
+    }
+    for (const trigger of [...this.inFlightTriggers.values()]) {
+      if (trigger.bridge === socket) {
+        this.failTrigger(trigger, 'Sapo Print Bridge bị ngắt kết nối trong lúc chờ PDF. Hãy thử lại.');
       }
     }
     for (const [reqId, entry] of [...this.pendingAscam.entries()]) {
@@ -1250,6 +1378,39 @@ export class PrintBroker {
         resolve({ ok: false, code: 'AGENT_SEND_FAILED', stage: 'dispatch', error: 'Kết nối với Print Agent bị gián đoạn.' });
       }
     });
+  }
+
+  async waitViaTrigger(orderId, orderCode, bridge, jobId) {
+    const started = this.ensureSapoTrigger(orderId, orderCode, bridge);
+    if (!started.ok) {
+      return { ok: false, stage: 'sapo-bridge', error: started.error };
+    }
+    const { trigger, coalesced } = started;
+    const waitStarted = Date.now();
+    const res = await new Promise(resolve => {
+      const waiter = {
+        requestId: crypto.randomUUID(),
+        orderId,
+        orderCode,
+        jobId,
+        resolve,
+        timer: null
+      };
+      waiter.timer = setTimeout(() => {
+        trigger.printWaiters.delete(waiter);
+        this.cleanupTriggerIfOrphan(trigger);
+        resolve({ ok: false, stage: 'sapo-bridge', error: 'Sapo không trả PDF trong thời gian chờ. Kiểm tra Edge, phiên đăng nhập Sapo và kết nối Bridge.' });
+      }, 45000);
+      trigger.printWaiters.add(waiter);
+    });
+    if (res && typeof res === 'object') {
+      res.timings = {
+        ...(res.timings || {}),
+        sapoWaitMs: Date.now() - waitStarted,
+        coalescedTrigger: coalesced
+      };
+    }
+    return res;
   }
 
   async fetch(request) {
@@ -1346,43 +1507,49 @@ export class PrintBroker {
         await this.state.storage.put(`sapo-print-id:${safe.orderId}`, safe, { expirationTtl: 60 * 60 * 12 });
         if (safe.orderCode) await this.state.storage.put(`sapo-print-code:${safe.orderCode}`, safe, { expirationTtl: 60 * 60 * 12 });
         saved++;
-        const matchesOrder = item =>
-          (item.orderId && item.orderId === safe.orderId) ||
-          (item.orderCode && safe.orderCode && item.orderCode === safe.orderCode);
-        const preparing = [...this.pendingPrepare.values()].filter(matchesOrder);
-        const waiting = [...this.pendingOriginal.values()].find(matchesOrder);
+
+        const matchingTriggers = [...this.inFlightTriggers.values()].filter(t =>
+          (t.orderId && t.orderId === safe.orderId) ||
+          (t.orderCode && safe.orderCode && t.orderCode === safe.orderCode)
+        );
+        const prepareWaiters = [];
+        const printWaiters = [];
+        for (const trigger of matchingTriggers) {
+          if (trigger.safetyTimer) clearTimeout(trigger.safetyTimer);
+          this.inFlightTriggers.delete(trigger.triggerId);
+          for (const w of trigger.prepareWaiters) { clearTimeout(w.timer); prepareWaiters.push(w); }
+          for (const w of trigger.printWaiters) { clearTimeout(w.timer); printWaiters.push(w); }
+          trigger.prepareWaiters.clear();
+          trigger.printWaiters.clear();
+        }
+
         let prefetchError = null;
-        if (preparing.length || waiting) {
+        if (prepareWaiters.length || printWaiters.length) {
           try {
             const bytes = await this.fetchPdfBytes(safe);
-            const cached = { bytes, expires: Date.now() + 2 * 60 * 1000 };
-            this.prefetchedPdfBytes.set(`id:${safe.orderId}`, cached);
-            if (safe.orderCode) this.prefetchedPdfBytes.set(`code:${safe.orderCode}`, cached);
-            while (this.prefetchedPdfBytes.size > 20) {
-              this.prefetchedPdfBytes.delete(this.prefetchedPdfBytes.keys().next().value);
-            }
+            this.setCachedPdf(safe, bytes);
           } catch (error) {
             prefetchError = error;
             console.warn('[PrintBroker] PDF prefetch failed:', String(error?.message || error).slice(0, 180));
           }
         }
-        for (const waitingPrepare of preparing) {
-          clearTimeout(waitingPrepare.timer);
-          this.pendingPrepare.delete(waitingPrepare.requestId);
-          waitingPrepare.resolve(prefetchError
+        for (const waiter of prepareWaiters) {
+          waiter.resolve(prefetchError
             ? { ok: false, prepared: false, error: 'Sapo đã trả sự kiện nhưng chưa tải được PDF vận đơn. Hãy thử in trực tiếp lại.' }
             : { ok: true, prepared: true, cached: false, message: 'PDF vận đơn đã tải sẵn.' });
         }
-        if (waiting) {
-          clearTimeout(waiting.timer);
-          this.pendingOriginal.delete(waiting.requestId);
+        for (const waiter of printWaiters) {
           let result;
-          try {
-            result = await this.dispatchPdfRecord(safe, waiting.requestId, waiting.jobId || '');
-          } catch (error) {
-            result = { ok: false, stage: 'pdf-fetch', error: error?.message || 'Không tải được PDF vận đơn từ Sapo.' };
+          if (prefetchError) {
+            result = { ok: false, stage: 'pdf-fetch', error: prefetchError?.message || 'Không tải được PDF vận đơn từ Sapo.' };
+          } else {
+            try {
+              result = await this.dispatchPdfRecord(safe, waiter.requestId, waiter.jobId || '');
+            } catch (error) {
+              result = { ok: false, stage: 'pdf-fetch', error: error?.message || 'Không tải được PDF vận đơn từ Sapo.' };
+            }
           }
-          waiting.resolve(result);
+          waiter.resolve(result);
           if (result.ok) dispatched++;
         }
       }
@@ -1400,8 +1567,7 @@ export class PrintBroker {
       try { body = await request.json(); } catch { return json({ ok: false, error: 'Dữ liệu yêu cầu không hợp lệ.' }, 400); }
       const orderId = String(body.orderId || '');
       const orderCode = String(body.orderCode || '');
-      const ramCached = (orderId && this.prefetchedPdfBytes.get(`id:${orderId}`)) || (orderCode && this.prefetchedPdfBytes.get(`code:${orderCode}`));
-      if (ramCached && ramCached.expires > Date.now() && ramCached.bytes?.byteLength) {
+      if (this.getCachedPdf(orderId, orderCode)) {
         return json({ ok: true, prepared: true, cached: true, message: 'PDF đã sẵn sàng trong bộ nhớ.' });
       }
       let record = orderId ? await this.state.storage.get(`sapo-print-id:${orderId}`) : null;
@@ -1409,33 +1575,34 @@ export class PrintBroker {
       if (record && validSapoPdfUrl(record.pdfUrl)) {
         try {
           const bytes = await this.fetchPdfBytes(record);
-          const cached = { bytes, expires: Date.now() + 2 * 60 * 1000 };
-          this.prefetchedPdfBytes.set(`id:${record.orderId}`, cached);
-          if (record.orderCode) this.prefetchedPdfBytes.set(`code:${record.orderCode}`, cached);
+          this.setCachedPdf(record, bytes);
           return json({ ok: true, prepared: true, cached: true, message: 'PDF đã tải sẵn.' });
         } catch (_) {
-          // The direct print route will make one fresh download attempt.
-          return json({ ok: true, prepared: true, cached: true, message: 'Đã tìm thấy PDF; sẽ tải khi gửi in.' });
+          // Stale or expired CDN link: clear storage so we can fetch a fresh PDF from Sapo.
+          if (orderId) await this.state.storage.delete(`sapo-print-id:${orderId}`);
+          if (record.orderCode) await this.state.storage.delete(`sapo-print-code:${record.orderCode}`);
         }
       }
-      const requestId = crypto.randomUUID();
+      const started = this.ensureSapoTrigger(orderId, orderCode, bridge);
+      if (!started.ok) return json({ ok: false, prepared: false, error: started.error }, 502);
+      const { trigger } = started;
       const result = await new Promise(resolve => {
-        const timer = setTimeout(() => {
-          this.pendingPrepare.delete(requestId);
+        const waiter = { resolve, timer: null };
+        waiter.timer = setTimeout(() => {
+          trigger.prepareWaiters.delete(waiter);
+          this.cleanupTriggerIfOrphan(trigger);
           resolve({ ok: false, prepared: false, error: 'Sapo chưa tạo PDF kịp thời. Có thể tiếp tục bấm in để thử lại.' });
-        }, 8000);
-        this.pendingPrepare.set(requestId, { requestId, orderId, orderCode, resolve, timer });
-        try { bridge.send(JSON.stringify({ type: 'trigger-sapo-print', requestId, orderId, orderCode })); }
-        catch (_) {
-          clearTimeout(timer); this.pendingPrepare.delete(requestId);
-          resolve({ ok: false, prepared: false, error: 'Không gửi được yêu cầu chuẩn bị PDF tới Sapo Print Bridge.' });
-        }
+        }, 12000);
+        trigger.prepareWaiters.add(waiter);
       });
       return json(result, result.ok ? 200 : 502);
     }
 
     if (url.pathname.endsWith('/request-original') && request.method === 'POST') {
-      if (this.busy) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
+      if (this.busy) {
+        const idle = await this.waitForPrinterIdle(4000);
+        if (!idle) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
+      }
       const agentInfo = this.getFreshAgent();
       const bridge = this.getFreshBridge();
       if (!agentInfo.socket) {
@@ -1454,43 +1621,35 @@ export class PrintBroker {
       if (jobId && this.inFlightJobs.has(jobId)) {
         return json({ ok: false, error: 'Lệnh in này đang được xử lý. Không gửi lại để tránh in trùng.' }, 409);
       }
-      let record = orderId ? await this.state.storage.get(`sapo-print-id:${orderId}`) : null;
-      if (!record && orderCode) record = await this.state.storage.get(`sapo-print-code:${orderCode}`);
-      if (record && validSapoPdfUrl(record.pdfUrl)) {
-        if (jobId) this.inFlightJobs.add(jobId);
-        try {
-          const result = await this.dispatchPdfRecord(record, crypto.randomUUID(), jobId);
-          if (result.ok) {
-            if (jobId) this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
+      if (jobId) this.inFlightJobs.add(jobId);
+      try {
+        // Fast path 1: RAM-first cached PDF bytes (0ms storage, 0ms Sapo, 0ms CDN)
+        const ramHit = this.getCachedPdf(orderId, orderCode);
+        let record = ramHit?.record || null;
+        if (!record) {
+          record = orderId ? await this.state.storage.get(`sapo-print-id:${orderId}`) : null;
+          if (!record && orderCode) record = await this.state.storage.get(`sapo-print-code:${orderCode}`);
+        }
+        if (record && validSapoPdfUrl(record.pdfUrl)) {
+          let result = await this.dispatchPdfRecord(record, crypto.randomUUID(), jobId);
+          // Self-healing: if a previously cached CDN PDF link expired (pdf-fetch stage), purge and fetch fresh from Sapo once.
+          if (!result.ok && result.stage === 'pdf-fetch') {
+            this.deleteCachedPdf(orderId, orderCode || record.orderCode);
             if (orderId) await this.state.storage.delete(`sapo-print-id:${orderId}`);
             if (record.orderCode) await this.state.storage.delete(`sapo-print-code:${record.orderCode}`);
+            result = await this.waitViaTrigger(orderId, orderCode, bridge, jobId);
+          }
+          if (result.ok && jobId) {
+            this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
           }
           const errStatus = result.code === 'AGENT_ACK_TIMEOUT' || result.code === 'AGENT_OFFLINE' ? 503 : (result.code === 'AGENT_BUSY' ? 409 : 502);
           return json(result, result.ok ? 200 : errStatus);
-        } finally {
-          if (jobId) this.inFlightJobs.delete(jobId);
         }
-      }
-      const requestId = crypto.randomUUID();
-      if (jobId) this.inFlightJobs.add(jobId);
-      try {
-        const result = await new Promise(resolve => {
-          const timer = setTimeout(() => {
-            this.pendingOriginal.delete(requestId);
-            resolve({ ok: false, stage: 'sapo-bridge', error: 'Sapo không trả PDF trong thời gian chờ. Kiểm tra Edge, phiên đăng nhập Sapo và kết nối Bridge.' });
-          }, 45000);
-          this.pendingOriginal.set(requestId, { requestId, orderId, orderCode, jobId, resolve, timer });
-          try {
-            bridge.send(JSON.stringify({ type: 'trigger-sapo-print', requestId, orderId, orderCode }));
-          } catch (_) {
-            clearTimeout(timer); this.pendingOriginal.delete(requestId);
-            resolve({ ok: false, stage: 'sapo-bridge', error: 'Không gửi được yêu cầu tới Sapo Print Bridge.' });
-          }
-        });
-        if (result.ok) {
-          if (jobId) this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
-          if (orderId) await this.state.storage.delete(`sapo-print-id:${orderId}`);
-          if (orderCode) await this.state.storage.delete(`sapo-print-code:${orderCode}`);
+
+        // Fast path 2 / Single-Flight: Join in-flight prewarm trigger or fire 1 fresh Sapo trigger
+        const result = await this.waitViaTrigger(orderId, orderCode, bridge, jobId);
+        if (result.ok && jobId) {
+          this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
         }
         const errStatus = result.code === 'AGENT_ACK_TIMEOUT' || result.code === 'AGENT_OFFLINE' ? 503 : (result.code === 'AGENT_BUSY' ? 409 : 502);
         return json(result, result.ok ? 200 : errStatus);
@@ -1500,7 +1659,10 @@ export class PrintBroker {
     }
 
     if (url.pathname.endsWith('/dispatch-qr') && request.method === 'POST') {
-      if (this.busy) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
+      if (this.busy) {
+        const idle = await this.waitForPrinterIdle(3000);
+        if (!idle) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
+      }
       const agentInfo = this.getFreshAgent();
       if (!agentInfo.socket) {
         return json({ ok: false, error: agentInfo.reason === 'stale' ? 'Print Agent bị treo kết nối (quá hạn nhịp tim). Hãy kiểm tra Print Agent trên máy tính cửa hàng rồi thử lại.' : 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent rồi thử lại.' }, 503);
@@ -1526,7 +1688,7 @@ export class PrintBroker {
       const requestId = crypto.randomUUID();
       const socket = agentInfo.socket;
       const supportsAck = semverAtLeast(agentInfo.version, 2, 4, 0);
-      this.busy = true;
+      this.setBusy(true);
       if (jobId) this.inFlightJobs.add(jobId);
       try {
         const result = await this.awaitAgentResponse(socket, requestId, {
@@ -1546,13 +1708,16 @@ export class PrintBroker {
         if (result.ok && jobId) this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
         return json(result, result.ok ? 200 : (result.code === 'AGENT_ACK_TIMEOUT' ? 503 : 502));
       } finally {
-        this.busy = false;
+        this.setBusy(false);
         if (jobId) this.inFlightJobs.delete(jobId);
       }
     }
 
     if (url.pathname.endsWith('/dispatch') && request.method === 'POST') {
-      if (this.busy) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
+      if (this.busy) {
+        const idle = await this.waitForPrinterIdle(3000);
+        if (!idle) return json({ ok: false, error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' }, 409);
+      }
       const agentInfo = this.getFreshAgent();
       if (!agentInfo.socket) {
         return json({ ok: false, error: agentInfo.reason === 'stale' ? 'Print Agent bị treo kết nối (quá hạn nhịp tim). Hãy kiểm tra Print Agent rồi thử lại.' : 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent rồi thử lại.' }, 503);
@@ -1567,7 +1732,7 @@ export class PrintBroker {
       const requestId = crypto.randomUUID();
       const socket = agentInfo.socket;
       const supportsAck = semverAtLeast(agentInfo.version, 2, 4, 0);
-      this.busy = true;
+      this.setBusy(true);
       if (jobId) this.inFlightJobs.add(jobId);
       try {
         const result = await this.awaitAgentResponse(socket, requestId, {
@@ -1580,7 +1745,7 @@ export class PrintBroker {
         if (result.ok && jobId) this.completedJobs.set(jobId, { expires: Date.now() + COMPLETED_JOB_TTL_MS, result });
         return json(result, result.ok ? 200 : (result.code === 'AGENT_ACK_TIMEOUT' ? 503 : 502));
       } finally {
-        this.busy = false;
+        this.setBusy(false);
         if (jobId) this.inFlightJobs.delete(jobId);
       }
     }
@@ -1627,21 +1792,15 @@ export class PrintBroker {
     const agent = agentInfo.socket;
 
     const pdfFetchStarted = Date.now();
-    const idKey = `id:${record.orderId}`;
-    const codeKey = `code:${record.orderCode || ''}`;
     let prefetched = false;
-    let cached = this.prefetchedPdfBytes.get(idKey) || (record.orderCode ? this.prefetchedPdfBytes.get(codeKey) : null);
-    if (cached && cached.expires > Date.now()) {
+    let cached = this.getCachedPdf(record.orderId, record.orderCode);
+    if (cached) {
       prefetched = true;
-      this.prefetchedPdfBytes.delete(idKey);
-      if (record.orderCode) this.prefetchedPdfBytes.delete(codeKey);
     } else {
-      if (cached) {
-        this.prefetchedPdfBytes.delete(idKey);
-        if (record.orderCode) this.prefetchedPdfBytes.delete(codeKey);
-      }
       try {
-        cached = { bytes: await this.fetchPdfBytes(record) };
+        const bytes = await this.fetchPdfBytes(record);
+        this.setCachedPdf(record, bytes);
+        cached = { record, bytes };
       } catch (error) {
         return { ok: false, stage: 'pdf-fetch', error: error?.message || 'Không tải được PDF vận đơn từ Sapo.' };
       }
@@ -1649,13 +1808,16 @@ export class PrintBroker {
     const pdfFetchMs = Date.now() - pdfFetchStarted;
 
     if (this.busy) {
-      return { ok: false, code: 'AGENT_BUSY', stage: 'dispatch', error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' };
+      const idle = await this.waitForPrinterIdle(4000);
+      if (!idle) {
+        return { ok: false, code: 'AGENT_BUSY', stage: 'dispatch', error: 'Đang có một lệnh in khác được xử lý. Vui lòng thử lại sau.' };
+      }
     }
 
     const binary = cached.bytes;
     const pdfBuffer = binary.buffer.slice(binary.byteOffset, binary.byteOffset + binary.byteLength);
     const supportsAck = semverAtLeast(agentInfo.version, 2, 4, 0);
-    this.busy = true;
+    this.setBusy(true);
     try {
       const result = await this.awaitAgentResponse(agent, requestId, {
         ackTimeoutMs: AGENT_ACK_TIMEOUT_MS,
@@ -1684,7 +1846,7 @@ export class PrintBroker {
         }
       };
     } finally {
-      this.busy = false;
+      this.setBusy(false);
     }
   }
 
@@ -1701,18 +1863,10 @@ export class PrintBroker {
       return;
     }
     if (data.type === 'bridge-trigger-error' && data.requestId) {
-      const requestId = String(data.requestId);
+      const triggerId = String(data.requestId);
       const error = String(data.error || 'Không thể kích hoạt thao tác in trong Sapo.');
-      const entry = this.pendingOriginal.get(requestId);
-      if (entry) {
-        clearTimeout(entry.timer); this.pendingOriginal.delete(requestId);
-        entry.resolve({ ok: false, error });
-      }
-      const preparing = this.pendingPrepare.get(requestId);
-      if (preparing) {
-        clearTimeout(preparing.timer); this.pendingPrepare.delete(requestId);
-        preparing.resolve({ ok: false, prepared: false, error });
-      }
+      const trigger = this.inFlightTriggers.get(triggerId);
+      if (trigger) this.failTrigger(trigger, error);
       return;
     }
     if (data.type === 'ascam-check-result' && data.requestId) {
@@ -1771,7 +1925,6 @@ export class PrintBroker {
     try { socket.close(); } catch (_) {}
   }
 }
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);

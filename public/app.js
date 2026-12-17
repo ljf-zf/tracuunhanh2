@@ -171,35 +171,67 @@ async function checkAscamPackingStatus(orders) {
   }
 }
 
+let prewarmObserver = null;
+const prewarmDwellTimers = new Map();
+let prewarmBudgetRemaining = 0;
+
+function clearPrewarmQueue() {
+  for (const timer of prewarmDwellTimers.values()) clearTimeout(timer);
+  prewarmDwellTimers.clear();
+  while (originalPrepareQueue.length) {
+    const dropped = originalPrepareQueue.shift();
+    if (originalPreparePromises.get(dropped.key) === dropped.promise) originalPreparePromises.delete(dropped.key);
+    originalPrefetchStarted.delete(dropped.key);
+    dropped.resolve(false);
+  }
+}
+
 function prewarmVisibleOriginal() {
-  // Warm the first two likely-to-be-printed orders while the operator reads the result.
-  // The shared queue limits this to two concurrent Sapo print-generation requests.
-  const cards = [...$('results').querySelectorAll('.order-card')].slice(0, 2);
+  if (prewarmObserver) { prewarmObserver.disconnect(); prewarmObserver = null; }
+  clearPrewarmQueue();
+  const cards = [...$('results').querySelectorAll('.order-card')].slice(0, 12);
   if (!cards.length) return;
-  const startCard = card => {
+  // Cap background prewarms per search to 6 so Sapo's async PDF queue is never flooded while scrolling.
+  prewarmBudgetRemaining = 6;
+  const immediateMode = cards.length <= 2;
+  const startCard = (card, prioritize = false) => {
+    if (prewarmBudgetRemaining <= 0) return;
     const button = card.querySelector('[data-print-original]');
     if (!button) return;
     const key = String(button.dataset.printOriginal || '');
     if (!key || originalPrefetchStarted.has(key) || originalPreparePromises.has(key)) return;
+    prewarmBudgetRemaining--;
     originalPrefetchStarted.add(key);
-    prepareOriginalOrder(key).finally(() => {
+    prepareOriginalOrder(key, { prioritize }).finally(() => {
       if (!originalPreparePromises.has(key)) originalPrefetchStarted.delete(key);
     });
   };
+  if (immediateMode) {
+    cards.forEach(card => startCard(card, false));
+    return;
+  }
   if ('IntersectionObserver' in window) {
-    const waiting = new Set(cards);
-    const observer = new IntersectionObserver(entries => {
+    // Smart viewport dwell: only prewarm a card after the operator pauses on it for 600ms.
+    prewarmObserver = new IntersectionObserver(entries => {
       for (const entry of entries) {
-        if (!entry.isIntersecting || !waiting.has(entry.target)) continue;
-        waiting.delete(entry.target);
-        startCard(entry.target);
-        observer.unobserve(entry.target);
+        const card = entry.target;
+        if (entry.isIntersecting) {
+          if (prewarmBudgetRemaining <= 0 || prewarmDwellTimers.has(card)) continue;
+          const timer = setTimeout(() => {
+            prewarmDwellTimers.delete(card);
+            startCard(card, true);
+            prewarmObserver?.unobserve(card);
+          }, 600);
+          prewarmDwellTimers.set(card, timer);
+        } else if (prewarmDwellTimers.has(card)) {
+          clearTimeout(prewarmDwellTimers.get(card));
+          prewarmDwellTimers.delete(card);
+        }
       }
-      if (!waiting.size) observer.disconnect();
-    }, { rootMargin: '650px 0px', threshold: 0.01 });
-    cards.forEach(card => observer.observe(card));
+    }, { rootMargin: '60px 0px', threshold: 0.35 });
+    cards.forEach(card => prewarmObserver.observe(card));
   } else {
-    cards.forEach((card, index) => setTimeout(() => startCard(card), 150 * index));
+    cards.slice(0, 2).forEach((card, index) => setTimeout(() => startCard(card), 200 * index));
   }
 }
 
@@ -342,7 +374,7 @@ async function printQrOrder(orderKey, button) {
 const originalPreparePromises = new Map();
 const originalPrepareQueue = [];
 let activeOriginalPreparations = 0;
-const MAX_PARALLEL_ORIGINAL_PREPARES = 2;
+const MAX_PARALLEL_ORIGINAL_PREPARES = 1;
 
 function pumpOriginalPrepareQueue() {
   while (activeOriginalPreparations < MAX_PARALLEL_ORIGINAL_PREPARES && originalPrepareQueue.length) {
@@ -369,7 +401,7 @@ function pumpOriginalPrepareQueue() {
   }
 }
 
-function prepareOriginalOrder(orderKey) {
+function prepareOriginalOrder(orderKey, { prioritize = false } = {}) {
   const key = String(orderKey);
   if (originalPreparePromises.has(key)) return originalPreparePromises.get(key);
   const order = currentOrders.get(key);
@@ -377,7 +409,9 @@ function prepareOriginalOrder(orderKey) {
   let resolveTask;
   const promise = new Promise(resolve => { resolveTask = resolve; });
   originalPreparePromises.set(key, promise);
-  originalPrepareQueue.push({ key, order, promise, resolve: resolveTask });
+  const task = { key, order, promise, resolve: resolveTask };
+  if (prioritize) originalPrepareQueue.unshift(task);
+  else originalPrepareQueue.push(task);
   pumpOriginalPrepareQueue();
   return promise;
 }
@@ -387,19 +421,11 @@ async function printOriginalOrder(orderKey, button) {
   if (!order) { setStatus('Không tìm thấy đơn hàng. Hãy tra cứu lại.', 'error'); return; }
   button.disabled = true;
   const originalText = button.textContent;
-  button.textContent = 'Đang lấy PDF Sapo…';
-  setStatus(`Đang tìm PDF vận đơn gốc của ${order.code}…`);
+  button.textContent = 'Đang in bill…';
+  setStatus(`Đang gửi vận đơn gốc của ${order.code}…`);
   try {
-    const preparing = originalPreparePromises.get(String(orderKey));
-    if (preparing) {
-      const prepared = await Promise.race([
-        preparing,
-        new Promise(resolve => setTimeout(() => resolve('timeout'), 2500))
-      ]);
-      if (prepared !== true) {
-        setStatus('Đang hoàn tất lấy vận đơn từ Sapo…');
-      }
-    }
+    // Yield Sapo's queue immediately to the operator's real print click.
+    clearPrewarmQueue();
     const sendStarted = performance.now();
     const jobId = createJobId('orig', order.id || order.code);
     const response = await fetch('/api/print-original', {
@@ -410,6 +436,13 @@ async function printOriginalOrder(orderKey, button) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.ok) throw new Error(data.error || `Không in được vận đơn (${response.status}).`);
     const totalMs = Math.round(performance.now() - sendStarted);
+    const t = data.timings || {};
+    const breakdown = [
+      t.sapoWaitMs ? `Sapo ${t.sapoWaitMs}ms` : '',
+      t.pdfFetchMs ? `PDF ${t.pdfFetchMs}ms` : (t.pdfPrefetched ? 'PDF sẵn' : ''),
+      t.totalAgentMs ? `Máy in ${t.totalAgentMs}ms` : ''
+    ].filter(Boolean).join(' · ');
+    statusEl.title = breakdown;
     setStatus(`Đã gửi vận đơn Sapo của ${order.code} đến ${data.printerName || 'máy in'} (${totalMs} ms).`, 'success');
     button.textContent = 'Đã gửi vận đơn';
   } catch (error) {
@@ -672,10 +705,6 @@ $('results').addEventListener('pointerover', event => {
   const button = event.target.closest('[data-print-original]');
   if (!button || button.contains(event.relatedTarget)) return;
   prepareOriginalOrder(button.dataset.printOriginal);
-});
-$('results').addEventListener('pointerdown', event => {
-  const button = event.target.closest('[data-print-original]');
-  if (button) prepareOriginalOrder(button.dataset.printOriginal);
 });
 $('results').addEventListener('click', event => {
   const originalButton = event.target.closest('[data-print-original]');
