@@ -2188,6 +2188,31 @@ async function sendZaloMessage(env, chatId, text) {
   }
 }
 
+const NHAP_GEMINI_RELAY_NAME = 'goldentech-gemini-us-v1';
+
+async function nhapGeminiFetchViaUs(env, endpoint, body) {
+  // Pin an outbound relay DO instance to Western North America (US) so HKG edge nodes never hit Gemini geo-block.
+  if (env.NHAP_STORE && typeof env.NHAP_STORE.idFromName === 'function') {
+    try {
+      const relay = env.NHAP_STORE.get(env.NHAP_STORE.idFromName(NHAP_GEMINI_RELAY_NAME), { locationHint: 'wnam' });
+      const res = await relay.fetch(new Request('https://nhap-store/gemini-proxy', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ endpoint, body })
+      }));
+      return res;
+    } catch (_) {
+      // Fallback to direct fetch only if relay stub creation fails
+    }
+  }
+  return fetch(endpoint, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body,
+    signal: AbortSignal.timeout(25000)
+  });
+}
+
 async function ocrReceiptWithGemini(env, imageUrl) {
   const apiKey = String(env.GEMINI_API_KEY || '').trim();
   if (!apiKey) throw new Error('Thiếu GEMINI_API_KEY trong Cloudflare Secrets.');
@@ -2222,11 +2247,14 @@ async function ocrReceiptWithGemini(env, imageUrl) {
 
   let lastErr = '';
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body
-    });
+    let res;
+    try {
+      res = await nhapGeminiFetchViaUs(env, endpoint, body);
+    } catch (netErr) {
+      lastErr = `Lỗi mạng gọi Gemini: ${String(netErr.message || netErr)}`;
+      if (attempt < 3) { await nhapSleep(attempt * 2000); continue; }
+      break;
+    }
     if (res.ok) {
       const data = await res.json();
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
@@ -3001,6 +3029,25 @@ export class NhapHangStore {
     if (request.method === 'POST' && p === '/queue-flush') {
       const body = await request.json().catch(() => ({}));
       return json(await this.flushQueue(String(body.chat_id || '')));
+    }
+
+    if (request.method === 'POST' && p === '/gemini-proxy') {
+      const payload = await request.json();
+      const target = String(payload.endpoint || '');
+      if (!target.startsWith('https://generativelanguage.googleapis.com/')) {
+        return json({ error: { message: 'Invalid Gemini endpoint' } }, 400);
+      }
+      const gRes = await fetch(target, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: String(payload.body || ''),
+        signal: AbortSignal.timeout(25000)
+      });
+      const text = await gRes.text();
+      return new Response(text, {
+        status: gRes.status,
+        headers: { 'content-type': gRes.headers.get('content-type') || 'application/json' }
+      });
     }
 
     return json({ ok: false, error: 'Unknown DO route' }, 404);
