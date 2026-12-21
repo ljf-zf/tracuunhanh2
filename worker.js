@@ -2194,9 +2194,16 @@ async function ocrReceiptWithGemini(env, imageUrl) {
 
   const imgRes = await fetch(imageUrl);
   if (!imgRes.ok) throw new Error(`Không tải được ảnh (${imgRes.status}).`);
-  const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
-  const mimeType = contentType.split(';')[0].trim() || 'image/jpeg';
+  const contentType = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   const buf = await imgRes.arrayBuffer();
+  const head = new Uint8Array(buf.slice(0, 12));
+  let mimeType = contentType.startsWith('image/') ? contentType : '';
+  if (head[0] === 0xFF && head[1] === 0xD8 && head[2] === 0xFF) mimeType = 'image/jpeg';
+  else if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4E && head[3] === 0x47) mimeType = 'image/png';
+  else if (head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46 && head[8] === 0x57 && head[9] === 0x45 && head[10] === 0x42 && head[11] === 0x50) mimeType = 'image/webp';
+  else if (head[0] === 0x47 && head[1] === 0x49 && head[2] === 0x46) mimeType = 'image/gif';
+  if (!mimeType) mimeType = 'image/jpeg';
+  if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
   const base64Data = nhapArrayBufferToBase64(buf);
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${NHAP_GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -2252,7 +2259,14 @@ async function ocrReceiptWithGemini(env, imageUrl) {
       };
     }
 
-    lastErr = `Gemini HTTP ${res.status}`;
+    let errDetail = '';
+    try {
+      const errJson = await res.json();
+      errDetail = errJson?.error?.message || '';
+    } catch {
+      try { errDetail = (await res.text()).slice(0, 160); } catch {}
+    }
+    lastErr = `Gemini HTTP ${res.status}${errDetail ? `: ${errDetail}` : ''} (${mimeType}, ${buf.byteLength}B)`;
     if ((res.status === 503 || res.status === 429) && attempt < 3) {
       await nhapSleep(attempt * 2000);
       continue;
