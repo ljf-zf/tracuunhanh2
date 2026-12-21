@@ -2457,8 +2457,21 @@ async function handleZaloTextCommand(env, chatId, rawText) {
   await sendZaloMessage(env, chatId, out.join('\n'));
 }
 
+async function deriveZaloWebhookSecret(env) {
+  const token = String(env.ZALO_BOT_TOKEN || '').trim();
+  if (!token) return '';
+  const data = new TextEncoder().encode(`goldentech-zalo-wh:${token}`);
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+}
+
 async function handleZaloWebhook(request, env, ctx) {
   if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
+  const expectedSecret = await deriveZaloWebhookSecret(env);
+  if (expectedSecret) {
+    const got = String(request.headers.get('X-Bot-Api-Secret-Token') || '').trim();
+    if (got !== expectedSecret) return json({ ok: false, error: 'Unauthorized' }, 401);
+  }
   let payload = {};
   try {
     payload = await request.json();
@@ -2506,7 +2519,8 @@ async function handleZaloSetupWebhook(request, env) {
   let body = {};
   try { body = await request.json(); } catch {}
   const webhookUrl = String(body.url || `${url.origin}/api/zalo/webhook`).trim();
-  const zaloPayload = { url: webhookUrl };
+  const secretToken = await deriveZaloWebhookSecret(env);
+  const zaloPayload = { url: webhookUrl, secret_token: secretToken };
 
   const res = await fetch(`https://bot-api.zaloplatforms.com/bot${token}/setWebhook`, {
     method: 'POST',

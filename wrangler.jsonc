@@ -24,7 +24,9 @@
     "required": [
       "SAPO_SYNC_SECRET",
       "PRINT_AGENT_TOKEN",
-      "SAPO_BRIDGE_TOKEN"
+      "SAPO_BRIDGE_TOKEN",
+      "ZALO_BOT_TOKEN",
+      "GEMINI_API_KEY"
     ]
   },
   "durable_objects": {
