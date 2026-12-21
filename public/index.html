@@ -12,8 +12,7 @@
 <body>
   <main class="app-shell">
     <header class="topbar">
-      <div class="brand-icon" aria-hidden="true">⚡</div>
-      <div class="brand-copy"><h1>Tra cứu nhanh</h1><p>Sapo · Đơn hỏa tốc</p></div>
+      <button id="late-orders-trigger" type="button" class="late-trigger-btn" aria-label="Xem danh sách đơn trễ"><span class="late-dot" aria-hidden="true"></span><span>Đơn trễ</span><span id="late-trigger-count" class="late-trigger-count hidden">0</span></button>
       <div id="printer-status" class="printer-status" role="status" aria-label="Trạng thái kết nối"><span class="printer-dot printer-agent-dot" title="Máy in"></span><span class="printer-dot printer-bridge-dot" title="Sapo Bridge"></span><span class="printer-dot printer-ascam-dot" title="ASCAM"></span></div>
     </header>
     <section id="search-panel" class="hidden">
@@ -56,6 +55,22 @@
         <div class="results-heading"><div><h2>Kết quả tra cứu</h2><p id="result-subtitle" class="muted"></p></div><span id="result-count" class="count-pill">0 đơn</span></div>
         <div id="results"></div>
       </section>
+    </section>
+    <section id="late-orders-panel" class="late-orders-panel hidden" aria-live="polite">
+      <div class="late-toolbar">
+        <button id="late-back-button" type="button" class="late-back-btn" aria-label="Quay lại tra cứu">← Quay lại</button>
+        <div class="late-title-wrap">
+          <h2>Đơn trễ ≥ 3 ngày</h2>
+          <p id="late-subtitle" class="muted">Đang tải danh sách đơn trễ…</p>
+        </div>
+        <button id="late-refresh-button" type="button" class="late-refresh-btn" aria-label="Làm mới đơn trễ">Làm mới</button>
+      </div>
+      <div id="late-filter-bar" class="late-filter-bar" role="tablist" aria-label="Lọc đơn trễ">
+        <button type="button" class="late-filter-pill active" data-late-filter="all">Tất cả <span id="late-count-all">0</span></button>
+        <button type="button" class="late-filter-pill" data-late-filter="unpacked">Chưa gói <span id="late-count-unpacked">0</span></button>
+        <button type="button" class="late-filter-pill" data-late-filter="packed">Đã gói <span id="late-count-packed">0</span></button>
+      </div>
+      <div id="late-results"></div>
     </section>
     <div id="status" class="status" role="status"></div>
     <footer></footer>

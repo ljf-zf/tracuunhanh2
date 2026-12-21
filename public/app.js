@@ -71,6 +71,40 @@ function fmtDate(value) {
   const get = type => parts.find(p => p.type === type)?.value || '';
   return `${get('hour')}:${get('minute')} ${get('day')}/${get('month')}/${get('year')}`;
 }
+function buildOrderCardHtml(order, opts = {}) {
+  const key = String(order.id || order.code);
+  currentOrders.set(key, order);
+  const carrierLabel = order.carrier && order.carrier !== 'Chưa xác định' ? order.carrier : 'Chờ ĐVVC';
+  const carrierUnknown = carrierLabel === 'Chờ ĐVVC';
+  const statusClass = order.statusKey === 'cancelled' ? 'cancelled' : order.statusKey === 'delivered' ? 'delivered' : order.statusKey === 'shipping' ? 'shipping' : 'other';
+  const daysLateBadge = opts.showDaysLate && Number(order.daysLate) > 0 ? `<span class="late-badge">Trễ ${Number(order.daysLate)} ngày</span>` : '';
+  const items = order.items && order.items.length
+    ? order.items.map(item => `<div class="product-row"><div class="product-main"><div class="sku-line"><span class="product-sku">${item.sku ? escapeHtml(item.sku) : 'Chưa có SKU'}</span><span class="qty">× ${Number(item.quantity) || 0}</span></div><div class="product-name">${escapeHtml(item.name)}${item.variant ? ` · ${escapeHtml(item.variant)}` : ''}</div></div></div>`).join('')
+    : `<div class="empty-products">API chưa trả về chi tiết sản phẩm cho đơn này.</div>`;
+  const cachedPack = ascamStatusCache.get(`${order.trackingCode || ''}|${order.code || ''}`);
+  const packState = cachedPack && cachedPack.info ? cachedPack.info.state : '';
+  const packLabel = packState === 'packed' ? 'Đã đóng gói' : packState === 'packing' ? 'Đang gói' : packState === 'unpacked' ? 'Chưa đóng gói' : '';
+  const packClass = packState ? `pack-status ${packState}` : 'pack-status hidden';
+  return `<article class="order-card" data-order-key="${escapeHtml(key)}">
+    <div class="order-top">
+      <div class="order-heading">
+        <div class="order-code-row">
+          <div class="order-code">${escapeHtml(order.code)}</div>
+          ${daysLateBadge}
+          <span class="order-status ${statusClass}">${escapeHtml(order.statusLabel || order.status || 'Chưa rõ trạng thái')}</span>
+          <span class="${packClass}" data-pack-key="${escapeHtml(key)}">${escapeHtml(packLabel)}</span>
+        </div>
+      </div>
+      <span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(carrierLabel)}</span>
+    </div>
+    <div class="order-meta-row">
+      <span class="order-date">${escapeHtml(fmtDate(order.createdAt))}</span>
+      ${order.trackingCode ? `<span class="meta-sep">·</span><span class="tracking-code">Mã vận đơn: ${escapeHtml(order.trackingCode)}</span>` : ''}
+    </div>
+    ${items}
+    <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">In QR</button><button type="button" class="print-original-button${preparedOrderKeys.has(key) ? ' prepared' : ''}" data-print-original="${escapeHtml(key)}">${preparedOrderKeys.has(key) ? 'In bill ⚡' : 'In bill'}</button></div>
+  </article>`;
+}
 function renderOrders(data) {
   $('result-count').textContent = `${data.count} đơn`;
   $('result-subtitle').textContent = `Từ khóa “${data.query || ''}” · Đã kiểm tra ${data.scanned} đơn`;
@@ -82,34 +116,7 @@ function renderOrders(data) {
       : `<div class="empty-state"><div class="empty-icon">⌕</div><strong>Chưa tìm thấy đơn phù hợp</strong><br>Đã kiểm tra ${Number(data.scanned) || 0} đơn. Thử mã đơn, mã vận đơn hoặc nhập đúng SKU khác.</div>`;
     return;
   }
-  results.innerHTML = data.orders.map(order => {
-    const key = String(order.id || order.code);
-    currentOrders.set(key, order);
-    const carrierLabel = order.carrier && order.carrier !== 'Chưa xác định' ? order.carrier : 'Chờ ĐVVC';
-    const carrierUnknown = carrierLabel === 'Chờ ĐVVC';
-    const statusClass = order.statusKey === 'cancelled' ? 'cancelled' : order.statusKey === 'delivered' ? 'delivered' : order.statusKey === 'shipping' ? 'shipping' : 'other';
-    const items = order.items && order.items.length
-      ? order.items.map(item => `<div class="product-row"><div class="product-main"><div class="sku-line"><span class="product-sku">${item.sku ? escapeHtml(item.sku) : 'Chưa có SKU'}</span><span class="qty">× ${Number(item.quantity) || 0}</span></div><div class="product-name">${escapeHtml(item.name)}${item.variant ? ` · ${escapeHtml(item.variant)}` : ''}</div></div></div>`).join('')
-      : `<div class="empty-products">API chưa trả về chi tiết sản phẩm cho đơn này.</div>`;
-    return `<article class="order-card">
-      <div class="order-top">
-        <div class="order-heading">
-          <div class="order-code-row">
-            <div class="order-code">${escapeHtml(order.code)}</div>
-            <span class="order-status ${statusClass}">${escapeHtml(order.statusLabel || order.status || 'Chưa rõ trạng thái')}</span>
-            <span class="pack-status hidden" data-pack-key="${escapeHtml(key)}"></span>
-          </div>
-        </div>
-        <span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(carrierLabel)}</span>
-      </div>
-      <div class="order-meta-row">
-        <span class="order-date">${escapeHtml(fmtDate(order.createdAt))}</span>
-        ${order.trackingCode ? `<span class="meta-sep">·</span><span class="tracking-code">Mã vận đơn: ${escapeHtml(order.trackingCode)}</span>` : ''}
-      </div>
-      ${items}
-      <div class="order-actions"><button type="button" class="print-button" data-print-qr="${escapeHtml(key)}">In QR</button><button type="button" class="print-original-button${preparedOrderKeys.has(key) ? ' prepared' : ''}" data-print-original="${escapeHtml(key)}">${preparedOrderKeys.has(key) ? 'In bill ⚡' : 'In bill'}</button></div>
-    </article>`;
-  }).join('');
+  results.innerHTML = data.orders.map(order => buildOrderCardHtml(order)).join('');
   // Warm the first visible Sapo PDF while the operator reviews the result.
   prewarmVisibleOriginal();
   checkAscamPackingStatus(data.orders);
@@ -118,14 +125,16 @@ function renderOrders(data) {
 
 function applyPackBadge(key, info) {
   if (!info || !info.state) return;
-  const el = document.querySelector(`[data-pack-key="${CSS.escape(String(key))}"]`);
-  if (!el) return;
+  const els = document.querySelectorAll(`[data-pack-key="${CSS.escape(String(key))}"]`);
+  if (!els.length) return;
   const label = info.state === 'packed' ? 'Đã đóng gói' : info.state === 'packing' ? 'Đang gói' : 'Chưa đóng gói';
-  el.textContent = label;
-  el.className = `pack-status ${info.state}`;
-  if (info.station || info.endedAt) {
-    const timeText = info.endedAt ? fmtDate(info.endedAt) : '';
-    el.title = [label, info.station, timeText].filter(Boolean).join(' · ');
+  const title = (info.station || info.endedAt)
+    ? [label, info.station, info.endedAt ? fmtDate(info.endedAt) : ''].filter(Boolean).join(' · ')
+    : '';
+  for (const el of els) {
+    el.textContent = label;
+    el.className = `pack-status ${info.state}`;
+    if (title) el.title = title;
   }
 }
 
@@ -852,4 +861,185 @@ $('results').addEventListener('click', event => {
   const qrButton = event.target.closest('[data-print-qr]');
   if (qrButton) printQrOrder(qrButton.dataset.printQr, qrButton);
 });
-(function init() { searchPanel.classList.remove('hidden'); setStatus('Sẵn sàng tra cứu đơn hàng.'); updatePrinterStatus(); setInterval(updatePrinterStatus, 30000); })();
+
+let lateOrdersData = [];
+let lateOrdersFilter = 'all';
+let lateOrdersLoading = false;
+let lateOrdersLoadedOnce = false;
+let lateMetaText = '';
+
+function getOrderPackState(order) {
+  const cached = ascamStatusCache.get(`${order.trackingCode || ''}|${order.code || ''}`);
+  return cached && cached.info && cached.info.state ? cached.info.state : 'unknown';
+}
+
+function updateLateTriggerUi(count) {
+  const btn = $('late-orders-trigger');
+  const countEl = $('late-trigger-count');
+  if (!btn || !countEl) return;
+  const n = Math.max(0, Number(count) || 0);
+  countEl.textContent = String(n);
+  countEl.classList.remove('hidden');
+  btn.classList.toggle('calm', n === 0);
+}
+
+function updateLateFilterCounts() {
+  const total = lateOrdersData.length;
+  let packed = 0;
+  let unpacked = 0;
+  for (const order of lateOrdersData) {
+    const st = getOrderPackState(order);
+    if (st === 'packed') packed++;
+    else unpacked++;
+  }
+  if ($('late-count-all')) $('late-count-all').textContent = String(total);
+  if ($('late-count-unpacked')) $('late-count-unpacked').textContent = String(unpacked);
+  if ($('late-count-packed')) $('late-count-packed').textContent = String(packed);
+}
+
+function renderLateOrders() {
+  const container = $('late-results');
+  if (!container) return;
+  updateLateFilterCounts();
+  const filtered = lateOrdersData.filter(order => {
+    if (lateOrdersFilter === 'all') return true;
+    const st = getOrderPackState(order);
+    if (lateOrdersFilter === 'packed') return st === 'packed';
+    return st !== 'packed';
+  });
+  if (!filtered.length) {
+    container.innerHTML = `<div class="empty-state"><div class="empty-icon">✓</div><strong>${lateOrdersData.length ? 'Không có đơn nào trong bộ lọc này' : 'Không có đơn trễ'}</strong><br>${lateOrdersData.length ? 'Chuyển sang bộ lọc khác để xem tất cả đơn trễ.' : 'Tuyệt vời! Không còn đơn chờ lấy nào trễ từ 3 ngày trở lên.'}</div>`;
+    return;
+  }
+  container.innerHTML = filtered.map(order => buildOrderCardHtml(order, { showDaysLate: true })).join('');
+}
+
+async function checkAscamForLateOrders(orders) {
+  const list = Array.isArray(orders) ? orders : [];
+  if (!list.length) return;
+  const now = Date.now();
+  const missing = [];
+  for (const order of list) {
+    const key = String(order.id || order.code);
+    const cacheKey = `${order.trackingCode || ''}|${order.code || ''}`;
+    const cached = ascamStatusCache.get(cacheKey);
+    if (cached && cached.expires > now) {
+      applyPackBadge(key, cached.info);
+    } else if (order.code || order.trackingCode) {
+      missing.push({ key, cacheKey, code: order.code || '', trackingCode: order.trackingCode || '' });
+    }
+  }
+  updateLateFilterCounts();
+  for (let i = 0; i < missing.length; i += 20) {
+    const batch = missing.slice(i, i + 20);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch('/api/ascam/check', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ items: batch.map(({ key, code, trackingCode }) => ({ key, code, trackingCode })) }),
+        signal: controller.signal
+      });
+      if (!res.ok) continue;
+      const data = await res.json().catch(() => ({}));
+      if (!data.ok || !data.results) continue;
+      const exp = Date.now() + ASCAM_CACHE_MS;
+      for (const item of batch) {
+        const info = data.results[item.key];
+        if (!info) continue;
+        ascamStatusCache.set(item.cacheKey, { info, expires: exp });
+        applyPackBadge(item.key, info);
+      }
+      updateLateFilterCounts();
+      if (lateOrdersFilter !== 'all') renderLateOrders();
+    } catch (_) {
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+async function loadLateOrders(options = {}) {
+  const { force = false, silent = false } = options;
+  if (lateOrdersLoading) return;
+  lateOrdersLoading = true;
+  const refreshBtn = $('late-refresh-button');
+  if (refreshBtn && !silent) { refreshBtn.disabled = true; refreshBtn.textContent = 'Đang tải…'; }
+  if (!silent && $('late-subtitle')) $('late-subtitle').textContent = 'Đang quét đơn trễ trên Sapo…';
+  try {
+    const res = await fetch(`/api/late-orders?days=3${force ? '&refresh=1' : ''}`, { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Không tải được danh sách đơn trễ.');
+    lateOrdersData = Array.isArray(data.orders) ? data.orders : [];
+    lateOrdersLoadedOnce = true;
+    lateMetaText = `Đơn tạo từ ${data.cutoffDate || ''} trở về trước · Đã quét ${Number(data.totalChecked) || 0} đơn`;
+    updateLateTriggerUi(lateOrdersData.length);
+    if ($('late-subtitle')) $('late-subtitle').textContent = `${lateOrdersData.length} đơn trễ · ${lateMetaText}`;
+    if (!silent) {
+      renderLateOrders();
+      checkAscamForLateOrders(lateOrdersData);
+    }
+  } catch (error) {
+    if (!silent && $('late-subtitle')) $('late-subtitle').textContent = error.message || 'Lỗi tải đơn trễ.';
+    if (!silent && $('late-results')) {
+      $('late-results').innerHTML = `<div class="empty-state"><strong>Không tải được đơn trễ</strong><br>${escapeHtml(error.message || 'Hãy bấm Làm mới để thử lại.')}</div>`;
+    }
+  } finally {
+    lateOrdersLoading = false;
+    if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = 'Làm mới'; }
+  }
+}
+
+function openLateOrdersPanel() {
+  const latePanel = $('late-orders-panel');
+  if (!latePanel) return;
+  searchPanel.classList.add('hidden');
+  latePanel.classList.remove('hidden');
+  setStatus('');
+  if (lateOrdersLoadedOnce) {
+    if ($('late-subtitle')) $('late-subtitle').textContent = `${lateOrdersData.length} đơn trễ · ${lateMetaText}`;
+    renderLateOrders();
+    checkAscamForLateOrders(lateOrdersData);
+  } else {
+    loadLateOrders({ force: false, silent: false });
+  }
+}
+
+function closeLateOrdersPanel() {
+  const latePanel = $('late-orders-panel');
+  if (latePanel) latePanel.classList.add('hidden');
+  searchPanel.classList.remove('hidden');
+}
+
+if ($('late-orders-trigger')) $('late-orders-trigger').addEventListener('click', () => {
+  const latePanel = $('late-orders-panel');
+  if (latePanel && !latePanel.classList.contains('hidden')) closeLateOrdersPanel();
+  else openLateOrdersPanel();
+});
+if ($('late-back-button')) $('late-back-button').addEventListener('click', closeLateOrdersPanel);
+if ($('late-refresh-button')) $('late-refresh-button').addEventListener('click', () => loadLateOrders({ force: true, silent: false }));
+if ($('late-filter-bar')) $('late-filter-bar').addEventListener('click', event => {
+  const pill = event.target.closest('[data-late-filter]');
+  if (!pill) return;
+  lateOrdersFilter = pill.dataset.lateFilter || 'all';
+  for (const el of $('late-filter-bar').querySelectorAll('[data-late-filter]')) {
+    el.classList.toggle('active', el === pill);
+  }
+  renderLateOrders();
+});
+if ($('late-results')) {
+  $('late-results').addEventListener('pointerover', event => {
+    const button = event.target.closest('[data-print-original]');
+    if (!button || button.contains(event.relatedTarget)) return;
+    prepareOriginalOrder(button.dataset.printOriginal);
+  });
+  $('late-results').addEventListener('click', event => {
+    const originalButton = event.target.closest('[data-print-original]');
+    if (originalButton) { printOriginalOrder(originalButton.dataset.printOriginal, originalButton); return; }
+    const qrButton = event.target.closest('[data-print-qr]');
+    if (qrButton) printQrOrder(qrButton.dataset.printQr, qrButton);
+  });
+}
+
+(function init() { searchPanel.classList.remove('hidden'); setStatus('Sẵn sàng tra cứu đơn hàng.'); updatePrinterStatus(); setInterval(updatePrinterStatus, 30000); loadLateOrders({ force: false, silent: true }); setInterval(() => loadLateOrders({ force: false, silent: true }), 180000); })();

@@ -6,7 +6,7 @@ const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.6.2';
+const WORKER_VERSION = '2.6.3';
 const AGENT_FRESH_MS = 90000;
 const AGENT_ACK_TIMEOUT_MS = 4500;
 const COMPLETED_JOB_TTL_MS = 5 * 60 * 1000;
@@ -512,6 +512,89 @@ function semverAtLeast(version, major, minor, patch = 0) {
   if (parsed[0] !== major) return parsed[0] > major;
   if (parsed[1] !== minor) return parsed[1] > minor;
   return parsed[2] >= patch;
+}
+
+
+const LATE_ORDERS_CACHE_TTL_MS = 30 * 1000;
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+let lateOrdersCache = { key: '', expires: 0, payload: null };
+
+function getVnDayIndex(tsMs) {
+  return Math.floor((tsMs + VN_OFFSET_MS) / DAY_MS);
+}
+
+function formatVnDateFromDayIndex(dayIdx) {
+  const d = new Date(dayIdx * DAY_MS);
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = d.getUTCFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+async function fetchLateOrders(request, env) {
+  const url = new URL(request.url);
+  const rawDays = Number.parseInt(url.searchParams.get('days') || '3', 10);
+  const minDays = Number.isFinite(rawDays) ? Math.max(1, Math.min(30, rawDays)) : 3;
+  const forceRefresh = url.searchParams.get('refresh') === '1';
+  const cacheKey = `hot:${minDays}`;
+  const now = Date.now();
+  if (!forceRefresh && lateOrdersCache.key === cacheKey && lateOrdersCache.expires > now && lateOrdersCache.payload) {
+    return json({ ...lateOrdersCache.payload, cached: true });
+  }
+
+  let auth;
+  try {
+    auth = await loadSapoConfig(env);
+  } catch (err) {
+    return json({ ok: false, error: err?.message || 'Chưa cấu hình xác thực Sapo.' }, 503);
+  }
+
+  const todayVnIdx = getVnDayIndex(now);
+  const cutoffVnIdx = todayVnIdx - minDays;
+  const cutoffDate = formatVnDateFromDayIndex(cutoffVnIdx);
+  const lateMap = new Map();
+  let totalChecked = 0;
+  let pagesChecked = 0;
+  const MAX_PAGES = 10;
+
+  try {
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const payload = await fetchOrdersPage(auth, env, page, 'hot', request.signal);
+      const rawOrders = extractOrders(payload);
+      pagesChecked++;
+      totalChecked += rawOrders.length;
+      for (const raw of rawOrders) {
+        const order = mapOrder(raw);
+        if (!order || !order.createdTs) continue;
+        const orderVnIdx = getVnDayIndex(order.createdTs);
+        if (orderVnIdx <= cutoffVnIdx) {
+          const key = String(order.id || order.code || '');
+          if (!key || lateMap.has(key)) continue;
+          const daysLate = todayVnIdx - orderVnIdx;
+          lateMap.set(key, { ...order, daysLate });
+        }
+      }
+      if (rawOrders.length < 100) break;
+    }
+  } catch (err) {
+    return json({ ok: false, error: err?.message || 'Không tải được danh sách đơn trễ từ Sapo.' }, 502);
+  }
+
+  const orders = Array.from(lateMap.values()).sort((a, b) => (a.createdTs || 0) - (b.createdTs || 0));
+  const result = {
+    ok: true,
+    orders,
+    lateCount: orders.length,
+    totalChecked,
+    pagesChecked,
+    minDays,
+    cutoffDate,
+    checkedAt: new Date(now).toISOString(),
+    cached: false
+  };
+  lateOrdersCache = { key: cacheKey, expires: now + LATE_ORDERS_CACHE_TTL_MS, payload: result };
+  return json(result);
 }
 
 async function fetchOrdersPage(config, env, page, scope = 'hot', requestSignal = null, serverQuery = '') {
@@ -1986,6 +2069,7 @@ export default {
       return response;
     }
     if (request.method === 'POST' && url.pathname === '/api/ascam/check') return handleAscamCheckRequest(request, env);
+    if (request.method === 'GET' && url.pathname === '/api/late-orders') return fetchLateOrders(request, env);
     if (request.method === 'GET' && url.pathname === '/api/search') return searchOrders(request, env);
     if (url.pathname.startsWith('/api/')) return json({ error: 'Không tìm thấy API.' }, 404);
     return env.ASSETS.fetch(request);
