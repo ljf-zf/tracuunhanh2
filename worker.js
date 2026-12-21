@@ -1171,9 +1171,15 @@ async function handlePrintRequest(request, env) {
 }
 
 async function printAgentStatus(env) {
-  if (!env.PRINT_BROKER) return json({ ok: true, connected: false, error: 'Print Broker chưa được cấu hình.' });
+  const zaloConnected = Boolean(
+    String(env.ZALO_BOT_TOKEN || '').trim() &&
+    String(env.GEMINI_API_KEY || '').trim()
+  );
+  if (!env.PRINT_BROKER) return json({ ok: true, connected: false, zaloConnected, error: 'Print Broker chưa được cấu hình.' });
   const id = env.PRINT_BROKER.idFromName('store-printer');
-  return env.PRINT_BROKER.get(id).fetch('https://print-broker/status');
+  const res = await env.PRINT_BROKER.get(id).fetch('https://print-broker/status');
+  const data = await res.json().catch(() => ({ ok: true, connected: false }));
+  return json({ ...data, zaloConnected }, res.status);
 }
 
 async function handleAscamCheckRequest(request, env) {
@@ -2031,9 +2037,930 @@ export class PrintBroker {
     try { socket.close(); } catch (_) {}
   }
 }
-export default {
-  async fetch(request, env) {
+
+// ============================================================
+// NHẬP HÀNG GOLDEN TECH (Zalo Bot Webhook + Gemini OCR + DO SQLite)
+// ============================================================
+const NHAP_DO_NAME = 'goldentech-nhaphang';
+const NHAP_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const NHAP_BATCH_DELAY_MS = 8000;
+const NHAP_RECENT_WINDOW_SEC = 300;
+const NHAP_IGNORED_WORDS = new Set([
+  'hi', 'hello', 'alo', 'ok', 'oke', 'okay', 'thanks', 'thank you',
+  'cam on', 'cảm ơn', 'test'
+]);
+
+const NHAP_HELP_TEXT = [
+  'Các lệnh bot nhập hàng:',
+  '- <mã/tên>: Tra nhanh (sắp xếp ngày cũ → mới)',
+  '- tong: Tổng hợp tất cả mặt hàng',
+  '- tong DD/MM/YYYY: Xuất các phiếu trong đúng ngày đó',
+  '- kiem tra lai: Kiểm tra ảnh vừa gửi trong 5 phút qua (tự đọc lại ảnh lỗi)',
+  '- xoa X/Y phieu: Xoá phiếu mới của đợt gửi khớp X/Y trong 5 phút qua',
+  '- xoa DD/MM/YYYY: Xoá toàn bộ phiếu của ngày đó',
+  '- xoa <mã/tên>: Xoá mặt hàng khớp từ khoá',
+  '- xoa het: Xoá toàn bộ dữ liệu',
+  '- list: Xuất ngay lô phiếu đang gom',
+  '- all lenh: Xem lại danh sách lệnh'
+].join('\n');
+
+const NHAP_OCR_PROMPT = `Bạn là chuyên gia đọc phiếu giao hàng / xuất kho thiết bị điện tại Việt Nam.
+Hãy nhận diện loại phiếu và CHỈ trích xuất đúng các trường cần thiết dưới đây, KHÔNG bịa thêm, KHÔNG lấy cột thừa:
+
+1. Mẫu MPE ("BIÊN BẢN GIAO HÀNG"):
+   - ngay: DD/MM/YYYY
+   - so_phieu: số SO hoặc OD
+   - Với mỗi dòng hàng: ten_hang = cột "Mã hàng" (vd: GT8-120T), dvt = cột "ĐVT", so_luong = cột "Số lượng", cai_thung = 0, so_thung = 0
+
+2. Mẫu Hoàng Phát / Panasonic ("PHIẾU GIAO HÀNG"):
+   - ngay: DD/MM/YYYY
+   - so_phieu: PO No
+   - Với mỗi dòng hàng: ten_hang = cột "THÔNG TIN HÀNG HÓA", dvt = cột "ĐVT", so_luong = cột "SỐ LƯỢNG", cai_thung = 0, so_thung = 0
+
+3. Mẫu Rạng Đông ("PHIẾU XUẤT KHO"):
+   - ngay: DD/MM/YYYY
+   - so_phieu: giá trị sau chữ "Số:" (vd: PX1116.12.26)
+   - Với mỗi dòng hàng: ten_hang = cột "Tên hàng và quy cách phẩm chất" (KHÔNG lấy cột "Mã số"), dvt = "", cai_thung = cột "Cái/Thùng", so_thung = cột "Số thùng", so_luong = cai_thung * so_thung (nếu không ghi Cái/Thùng hoặc Số thùng thì lấy cột Số lượng và đặt cai_thung=0, so_thung=0)
+
+4. Phiếu nhỏ chỉ có "Mã" và "SL" (vd: S18U2XX):
+   - ngay: DD/MM/YYYY (nếu có trên phiếu, không có để "")
+   - so_phieu: ""
+   - Với mỗi dòng hàng: ten_hang = cột "Mã", dvt = "", so_luong = cột "SL", cai_thung = 0, so_thung = 0
+
+Chỉ trả về JSON hợp lệ theo đúng cấu trúc sau (không kèm markdown):
+{"so_phieu":"","ngay":"DD/MM/YYYY","items":[{"ten_hang":"","dvt":"","cai_thung":0,"so_thung":0,"so_luong":0}]}`;
+
+function nhapGetStore(env) {
+  if (!env.NHAP_STORE) throw new Error('NHAP_STORE chưa được cấu hình.');
+  return env.NHAP_STORE.get(env.NHAP_STORE.idFromName(NHAP_DO_NAME));
+}
+
+function nhapStripAccents(str) {
+  return String(str ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+}
+
+function nhapParseDateKey(ngay) {
+  const m = String(ngay || '').match(/(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (!m) return 0;
+  const d = Number(m[1]);
+  const mo = Number(m[2]);
+  const y = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return 0;
+  return y * 10000 + mo * 100 + d;
+}
+
+function nhapNormalizeDate(ngay) {
+  const m = String(ngay || '').match(/(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (!m) return String(ngay || '').trim();
+  const d = String(Number(m[1])).padStart(2, '0');
+  const mo = String(Number(m[2])).padStart(2, '0');
+  const y = m[3];
+  return `${d}/${mo}/${y}`;
+}
+
+function nhapFormatItemLine(it) {
+  const ten = String(it.ten_hang || '').replace(/\s+/g, ' ').trim();
+  const sl = Number(it.so_luong) || 0;
+  const ct = Number(it.cai_thung) || 0;
+  const st = Number(it.so_thung) || 0;
+  const dvt = String(it.dvt || '').trim();
+  if (ct > 0 && st > 0) {
+    return `- ${ten} 👉 x${sl} (${st}x${ct})`;
+  }
+  return dvt ? `- ${ten} 👉 x${sl} ${dvt}` : `- ${ten} 👉 x${sl}`;
+}
+
+function nhapFormatReceiptBlock(r) {
+  const items = Array.isArray(r.items) ? r.items : [];
+  const ngay = nhapNormalizeDate(r.ngay) || 'Không rõ ngày';
+  const lines = [`Ngày ${ngay} (${items.length} mục):`];
+  for (const it of items) lines.push(nhapFormatItemLine(it));
+  return lines.join('\n');
+}
+
+function nhapArrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function nhapSleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function sendZaloMessage(env, chatId, text) {
+  const token = String(env.ZALO_BOT_TOKEN || '').trim();
+  if (!token || !chatId || !text) return;
+  const MAX_LEN = 1900;
+  const chunks = [];
+  let remaining = String(text);
+  while (remaining.length > MAX_LEN) {
+    let splitAt = remaining.lastIndexOf('\n', MAX_LEN);
+    if (splitAt < 400) splitAt = MAX_LEN;
+    chunks.push(remaining.slice(0, splitAt));
+    remaining = remaining.slice(splitAt).replace(/^\n+/, '');
+  }
+  if (remaining) chunks.push(remaining);
+
+  for (const part of chunks) {
+    try {
+      await fetch(`https://bot-api.zaloplatforms.com/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: String(chatId), text: part })
+      });
+    } catch (_) {}
+  }
+}
+
+async function ocrReceiptWithGemini(env, imageUrl) {
+  const apiKey = String(env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) throw new Error('Thiếu GEMINI_API_KEY trong Cloudflare Secrets.');
+
+  const imgRes = await fetch(imageUrl);
+  if (!imgRes.ok) throw new Error(`Không tải được ảnh (${imgRes.status}).`);
+  const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+  const mimeType = contentType.split(';')[0].trim() || 'image/jpeg';
+  const buf = await imgRes.arrayBuffer();
+  const base64Data = nhapArrayBufferToBase64(buf);
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${NHAP_GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const body = JSON.stringify({
+    contents: [{
+      parts: [
+        { text: NHAP_OCR_PROMPT },
+        { inline_data: { mime_type: mimeType, data: base64Data } }
+      ]
+    }],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: 'application/json'
+    }
+  });
+
+  let lastErr = '';
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+      let parsed;
+      try {
+        parsed = JSON.parse(cleaned);
+      } catch {
+        const m = cleaned.match(/\{[\s\S]*\}/);
+        if (!m) throw new Error('Gemini trả về dữ liệu không phải JSON.');
+        parsed = JSON.parse(m[0]);
+      }
+      const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+      const items = rawItems
+        .map(it => {
+          const ten = String(it.ten_hang || '').replace(/\s+/g, ' ').trim();
+          const dvt = String(it.dvt || '').trim();
+          const ct = Math.max(0, Number(it.cai_thung) || 0);
+          const st = Math.max(0, Number(it.so_thung) || 0);
+          let sl = Number(it.so_luong) || 0;
+          if (ct > 0 && st > 0 && sl <= 0) sl = ct * st;
+          return { ma_so: '', ten_hang: ten, dvt, cai_thung: ct, so_thung: st, so_luong: sl };
+        })
+        .filter(it => it.ten_hang);
+
+      return {
+        so_phieu: String(parsed.so_phieu || '').trim(),
+        ngay: nhapNormalizeDate(parsed.ngay || ''),
+        items
+      };
+    }
+
+    lastErr = `Gemini HTTP ${res.status}`;
+    if ((res.status === 503 || res.status === 429) && attempt < 3) {
+      await nhapSleep(attempt * 2000);
+      continue;
+    }
+    break;
+  }
+  throw new Error(lastErr || 'Lỗi gọi Gemini OCR.');
+}
+
+async function nhapDoCall(env, path, method = 'GET', payload = undefined) {
+  const store = nhapGetStore(env);
+  const init = { method, headers: {} };
+  if (payload !== undefined) {
+    init.headers['content-type'] = 'application/json';
+    init.body = JSON.stringify(payload);
+  }
+  const res = await store.fetch(new Request(`https://nhap-store${path}`, init));
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+
+async function nhapProcessImageAndEnqueue(env, chatId, imageUrl, existingImageId = 0) {
+  let imageId = existingImageId;
+  if (!imageId) {
+    const rec = await nhapDoCall(env, '/recent-image', 'POST', { chat_id: String(chatId), image_url: imageUrl });
+    imageId = rec.data?.id || 0;
+  }
+  try {
+    const ocr = await ocrReceiptWithGemini(env, imageUrl);
+    if (!ocr.items.length) {
+      await nhapDoCall(env, '/mark-image', 'POST', { id: imageId, status: 'empty', so_phieu: ocr.so_phieu || '' });
+      return { ok: false, reason: 'Không đọc được dòng hàng nào.' };
+    }
+    const saveRes = await nhapDoCall(env, '/save', 'POST', ocr);
+    const saved = saveRes.data || {};
+    await nhapDoCall(env, '/mark-image', 'POST', {
+      id: imageId,
+      status: saved.duplicate ? 'duplicate' : 'ok',
+      so_phieu: saved.so_phieu || ocr.so_phieu || ''
+    });
+    await nhapDoCall(env, '/queue-push', 'POST', {
+      chat_id: String(chatId),
+      so_phieu: saved.so_phieu || '',
+      ngay: ocr.ngay || '',
+      items: ocr.items,
+      duplicate: Boolean(saved.duplicate),
+      created_at: Math.floor(Date.now() / 1000)
+    });
+    return { ok: true, duplicate: Boolean(saved.duplicate), so_phieu: saved.so_phieu || '' };
+  } catch (err) {
+    await nhapDoCall(env, '/mark-image', 'POST', { id: imageId, status: 'error', error: String(err.message || err) });
+    return { ok: false, reason: String(err.message || err) };
+  }
+}
+
+async function handleZaloTextCommand(env, chatId, rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return;
+  const plain = nhapStripAccents(text).replace(/^\/+/, '').trim();
+  if (!plain || NHAP_IGNORED_WORDS.has(plain)) return;
+
+  // 1. all lenh
+  if (/^(all\s*lenh|lenh|help|huong\s*dan)$/.test(plain)) {
+    await sendZaloMessage(env, chatId, NHAP_HELP_TEXT);
+    return;
+  }
+
+  // 2. list (flush pending batch immediately)
+  if (plain === 'list') {
+    const flushed = await nhapDoCall(env, '/queue-flush', 'POST', { chat_id: String(chatId) });
+    if (!flushed.data?.sent) {
+      await sendZaloMessage(env, chatId, 'Hiện không có phiếu nào đang chờ gom.');
+    }
+    return;
+  }
+
+  // 3. kiem tra lai (5 min window)
+  if (/^kiem\s*tra\s*lai$/.test(plain)) {
+    const recent = await nhapDoCall(env, `/recent-images?window=${NHAP_RECENT_WINDOW_SEC}&chat_id=${encodeURIComponent(chatId)}`);
+    const imgs = Array.isArray(recent.data?.images) ? recent.data.images : [];
+    if (!imgs.length) {
+      await sendZaloMessage(env, chatId, 'Trong 5 phút qua không có ảnh nào được gửi tới bot.');
+      return;
+    }
+    const failed = imgs.filter(im => im.status === 'error' || im.status === 'pending' || im.status === 'empty');
+    let recovered = 0;
+    let stillFailed = 0;
+    for (const im of failed) {
+      const r = await nhapProcessImageAndEnqueue(env, chatId, im.image_url, im.id);
+      if (r.ok && !r.duplicate) recovered++;
+      else if (!r.ok) stillFailed++;
+    }
+    const lines = [`Trong 5 phút qua bot nhận được ${imgs.length} ảnh:`];
+    if (!failed.length) {
+      const okCnt = imgs.filter(i => i.status === 'ok').length;
+      const dupCnt = imgs.filter(i => i.status === 'duplicate').length;
+      lines.push(`- Đọc thành công: ${okCnt} phiếu mới${dupCnt ? `, ${dupCnt} phiếu trùng` : ''}.`);
+    } else {
+      lines.push(`- Phát hiện ${failed.length} ảnh lỗi/chưa xong, đã đọc lại: ${recovered} phiếu phục hồi, ${stillFailed} vẫn lỗi.`);
+    }
+    await sendZaloMessage(env, chatId, lines.join('\n'));
+    return;
+  }
+
+  // 4. xoa X/Y phieu
+  const delBatchMatch = plain.match(/^xoa\s+(\d+)\s*\/\s*(\d+)\s*phieu$/);
+  if (delBatchMatch) {
+    const x = Number(delBatchMatch[1]);
+    const y = Number(delBatchMatch[2]);
+    const res = await nhapDoCall(env, '/delete', 'POST', {
+      mode: 'batch',
+      new_count: x,
+      total_count: y,
+      window: NHAP_RECENT_WINDOW_SEC,
+      chat_id: String(chatId)
+    });
+    if (res.data?.deletedCount > 0) {
+      await sendZaloMessage(env, chatId, `Đã xoá ${res.data.deletedCount} phiếu mới của đợt ${x}/${y} phiếu.`);
+    } else {
+      await sendZaloMessage(env, chatId, res.data?.message || `Không tìm thấy đợt ${x}/${y} phiếu trong 5 phút qua để xoá.`);
+    }
+    return;
+  }
+
+  // 5. xoa het
+  if (/^xoa\s+(het|tat\s*ca|all)$/.test(plain)) {
+    const res = await nhapDoCall(env, '/delete', 'POST', { mode: 'all' });
+    await sendZaloMessage(env, chatId, `Đã xoá toàn bộ dữ liệu (${res.data?.deletedCount || 0} phiếu).`);
+    return;
+  }
+
+  // 6. xoa DD/MM/YYYY
+  const delDateMatch = plain.match(/^xoa\s+(\d{1,2}[/-]\d{1,2}[/-]\d{4})$/);
+  if (delDateMatch) {
+    const dStr = nhapNormalizeDate(delDateMatch[1]);
+    const res = await nhapDoCall(env, '/delete', 'POST', { mode: 'date', date: dStr });
+    await sendZaloMessage(env, chatId, `Đã xoá ${res.data?.deletedCount || 0} phiếu của ngày ${dStr}.`);
+    return;
+  }
+
+  // 7. xoa <keyword>
+  const delKwMatch = text.match(/^x[oó]a\s+(.+)$/i);
+  if (delKwMatch) {
+    const kw = delKwMatch[1].trim();
+    const res = await nhapDoCall(env, '/delete', 'POST', { mode: 'keyword', keyword: kw });
+    await sendZaloMessage(env, chatId, `Đã xoá ${res.data?.deletedItems || 0} mục khớp "${kw}" (${res.data?.deletedReceipts || 0} phiếu rỗng được dọn).`);
+    return;
+  }
+
+  // 8. tong DD/MM/YYYY
+  const tongDateMatch = plain.match(/^tong\s+(\d{1,2}[/-]\d{1,2}[/-]\d{4})$/);
+  if (tongDateMatch) {
+    const dStr = nhapNormalizeDate(tongDateMatch[1]);
+    const res = await nhapDoCall(env, `/by-date?date=${encodeURIComponent(dStr)}`);
+    const receipts = Array.isArray(res.data?.receipts) ? res.data.receipts : [];
+    if (!receipts.length) {
+      await sendZaloMessage(env, chatId, `Ngày ${dStr} không có phiếu nào.`);
+      return;
+    }
+    const totalItems = receipts.reduce((s, r) => s + (r.items?.length || 0), 0);
+    const blocks = [`Ngày ${dStr}: ${receipts.length} phiếu (${totalItems} mục):`];
+    for (const r of receipts) {
+      const lines = (r.items || []).map(nhapFormatItemLine);
+      blocks.push(lines.join('\n'));
+    }
+    await sendZaloMessage(env, chatId, blocks.join('\n\n'));
+    return;
+  }
+
+  // 9. tong (grouped sum all)
+  if (plain === 'tong') {
+    const res = await nhapDoCall(env, '/total');
+    const items = Array.isArray(res.data?.items) ? res.data.items : [];
+    if (!items.length) {
+      await sendZaloMessage(env, chatId, 'Chưa có dữ liệu nhập hàng.');
+      return;
+    }
+    const lines = [`Tổng hợp ${items.length} mặt hàng (${res.data?.receiptCount || 0} phiếu):`];
+    for (const it of items) {
+      const dvt = it.dvt ? ` ${it.dvt}` : '';
+      lines.push(`- ${it.ten_hang} 👉 x${it.so_luong}${dvt}`);
+    }
+    await sendZaloMessage(env, chatId, lines.join('\n'));
+    return;
+  }
+
+  // 10. Direct search (sorted by date ascending)
+  const searchRes = await nhapDoCall(env, `/search?q=${encodeURIComponent(text)}`);
+  const rows = Array.isArray(searchRes.data?.items) ? searchRes.data.items : [];
+  if (!rows.length) {
+    await sendZaloMessage(env, chatId, `Không tìm thấy mã "${text}".`);
+    return;
+  }
+  const byDate = new Map();
+  for (const r of rows) {
+    const d = nhapNormalizeDate(r.ngay) || 'Không rõ ngày';
+    if (!byDate.has(d)) byDate.set(d, []);
+    byDate.get(d).push(r);
+  }
+  const orderedDates = [...byDate.keys()].sort((a, b) => nhapParseDateKey(a) - nhapParseDateKey(b));
+  const out = [`Tìm thấy ${rows.length} mục cho "${text}":`];
+  for (const d of orderedDates) {
+    const list = byDate.get(d);
+    out.push(`\nNgày ${d} (${list.length} mục):`);
+    for (const it of list) out.push(nhapFormatItemLine(it));
+  }
+  await sendZaloMessage(env, chatId, out.join('\n'));
+}
+
+async function handleZaloWebhook(request, env, ctx) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
+  let payload = {};
+  try {
+    payload = await request.json();
+  } catch {
+    return json({ ok: true });
+  }
+
+  const work = (async () => {
+    const eventName = String(payload.event_name || '').trim();
+    const msg = payload.message || payload.data || {};
+    const chatId = msg?.chat?.id || msg?.from?.id || payload?.chat?.id || '';
+    if (!chatId) return;
+
+    if (eventName === 'message.image.received') {
+      const imageUrl =
+        msg.photo_url ||
+        msg.image_url ||
+        msg?.photo?.[0]?.url ||
+        msg?.attachments?.[0]?.payload?.url ||
+        msg?.attachments?.[0]?.url ||
+        '';
+      if (imageUrl) {
+        await nhapProcessImageAndEnqueue(env, chatId, imageUrl);
+      }
+      return;
+    }
+
+    if (eventName === 'message.text.received') {
+      const text = msg.text || '';
+      if (text) await handleZaloTextCommand(env, chatId, text);
+    }
+  })();
+
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(work);
+  else await work;
+
+  return json({ ok: true });
+}
+
+async function handleZaloSetupWebhook(request, env) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
+  const token = String(env.ZALO_BOT_TOKEN || '').trim();
+  if (!token) return json({ ok: false, error: 'Chưa cấu hình ZALO_BOT_TOKEN trong Cloudflare Worker Secrets.' }, 400);
+  const url = new URL(request.url);
+  let body = {};
+  try { body = await request.json(); } catch {}
+  const webhookUrl = String(body.url || `${url.origin}/api/zalo/webhook`).trim();
+  const zaloPayload = { url: webhookUrl };
+
+  const res = await fetch(`https://bot-api.zaloplatforms.com/bot${token}/setWebhook`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(zaloPayload)
+  });
+  const data = await res.json().catch(() => ({}));
+  return json({ ok: res.ok && data.ok !== false, webhookUrl, zalo: data }, res.ok ? 200 : 502);
+}
+
+async function handleNhapApi(request, env, url) {
+  try {
+    if (request.method === 'GET' && url.pathname === '/api/nhaphang/list') {
+      const r = await nhapDoCall(env, `/list${url.search}`);
+      return json(r.data, r.status);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/nhaphang/search') {
+      const r = await nhapDoCall(env, `/search${url.search}`);
+      return json(r.data, r.status);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/nhaphang/by-date') {
+      const r = await nhapDoCall(env, `/by-date${url.search}`);
+      return json(r.data, r.status);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/nhaphang/total') {
+      const r = await nhapDoCall(env, '/total');
+      return json(r.data, r.status);
+    }
+    if (request.method === 'POST' && url.pathname === '/api/nhaphang/delete') {
+      const payload = await request.json().catch(() => ({}));
+      const r = await nhapDoCall(env, '/delete', 'POST', payload);
+      return json(r.data, r.status);
+    }
+    if (request.method === 'POST' && url.pathname === '/api/nhaphang/import') {
+      const payload = await request.json().catch(() => ({}));
+      const r = await nhapDoCall(env, '/import', 'POST', payload);
+      return json(r.data, r.status);
+    }
+    return json({ ok: false, error: 'Không tìm thấy API nhập hàng.' }, 404);
+  } catch (err) {
+    return json({ ok: false, error: String(err.message || err) }, 500);
+  }
+}
+
+export class NhapHangStore {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.sql = ctx.storage.sql;
+    this.initSchema();
+  }
+
+  initSchema() {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS phieu (
+        so_phieu TEXT PRIMARY KEY,
+        ngay TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS phieu_item (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        so_phieu TEXT NOT NULL,
+        ma_so TEXT DEFAULT '',
+        ten_hang TEXT NOT NULL,
+        dvt TEXT DEFAULT '',
+        cai_thung INTEGER DEFAULT 0,
+        so_thung INTEGER DEFAULT 0,
+        so_luong REAL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_phieu_item_sp ON phieu_item(so_phieu);
+      CREATE TABLE IF NOT EXISTS recent_images (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        image_url TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        so_phieu TEXT DEFAULT '',
+        error TEXT DEFAULT '',
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS recent_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        new_count INTEGER NOT NULL,
+        total_count INTEGER NOT NULL,
+        so_phieu_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS pending_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  getReceiptWithItems(soPhieu) {
+    const r = this.sql.exec('SELECT so_phieu, ngay, created_at FROM phieu WHERE so_phieu = ?', soPhieu).toArray()[0];
+    if (!r) return null;
+    const items = this.sql.exec(
+      'SELECT id, ma_so, ten_hang, dvt, cai_thung, so_thung, so_luong FROM phieu_item WHERE so_phieu = ? ORDER BY id ASC',
+      soPhieu
+    ).toArray();
+    return { ...r, items };
+  }
+
+  listReceipts({ date = '', limit = 200 } = {}) {
+    const all = this.sql.exec('SELECT so_phieu, ngay, created_at FROM phieu ORDER BY created_at DESC').toArray();
+    const targetKey = date ? nhapParseDateKey(date) : 0;
+    const filtered = targetKey ? all.filter(r => nhapParseDateKey(r.ngay) === targetKey) : all;
+    const sliced = filtered.slice(0, Math.max(1, Math.min(500, Number(limit) || 200)));
+    const receipts = sliced.map(r => {
+      const items = this.sql.exec(
+        'SELECT id, ma_so, ten_hang, dvt, cai_thung, so_thung, so_luong FROM phieu_item WHERE so_phieu = ? ORDER BY id ASC',
+        r.so_phieu
+      ).toArray();
+      return { ...r, items };
+    });
+    const totalItems = this.sql.exec('SELECT COUNT(*) AS c FROM phieu_item').toArray()[0]?.c || 0;
+    return { ok: true, receipts, receiptCount: all.length, totalItems };
+  }
+
+  searchItems(query, date = '') {
+    const qNorm = nhapStripAccents(query);
+    if (!qNorm) return this.listReceipts({ date });
+    const tokens = qNorm.split(/\s+/).filter(Boolean);
+    const targetKey = date ? nhapParseDateKey(date) : 0;
+    const rows = this.sql.exec(`
+      SELECT p.so_phieu, p.ngay, p.created_at, i.id, i.ma_so, i.ten_hang, i.dvt, i.cai_thung, i.so_thung, i.so_luong
+      FROM phieu_item i
+      JOIN phieu p ON p.so_phieu = i.so_phieu
+    `).toArray();
+    const matched = rows.filter(r => {
+      if (targetKey && nhapParseDateKey(r.ngay) !== targetKey) return false;
+      const hay = nhapStripAccents(`${r.ten_hang} ${r.ma_so} ${r.so_phieu}`);
+      return tokens.every(t => hay.includes(t));
+    });
+    // Sort ascending by date (oldest at top -> newest at bottom)
+    matched.sort((a, b) => {
+      const ka = nhapParseDateKey(a.ngay);
+      const kb = nhapParseDateKey(b.ngay);
+      if (ka !== kb) return ka - kb;
+      return (a.created_at - b.created_at) || (a.id - b.id);
+    });
+    return { ok: true, items: matched, total: matched.length };
+  }
+
+  totalItems() {
+    const rows = this.sql.exec('SELECT ten_hang, dvt, cai_thung, so_thung, so_luong FROM phieu_item').toArray();
+    const map = new Map();
+    for (const r of rows) {
+      const key = `${nhapStripAccents(r.ten_hang)}|${nhapStripAccents(r.dvt)}`;
+      if (!map.has(key)) {
+        map.set(key, { ten_hang: r.ten_hang, dvt: r.dvt || '', so_luong: 0, count: 0 });
+      }
+      const cur = map.get(key);
+      cur.so_luong += Number(r.so_luong) || 0;
+      cur.count += 1;
+    }
+    const items = [...map.values()].sort((a, b) => a.ten_hang.localeCompare(b.ten_hang, 'vi'));
+    const receiptCount = this.sql.exec('SELECT COUNT(*) AS c FROM phieu').toArray()[0]?.c || 0;
+    return { ok: true, items, receiptCount };
+  }
+
+  async flushQueue(targetChatId = '') {
+    const rows = targetChatId
+      ? this.sql.exec('SELECT id, chat_id, payload_json FROM pending_queue WHERE chat_id = ? ORDER BY id ASC', targetChatId).toArray()
+      : this.sql.exec('SELECT id, chat_id, payload_json FROM pending_queue ORDER BY id ASC').toArray();
+    if (!rows.length) return { ok: true, sent: false };
+
+    const byChat = new Map();
+    for (const row of rows) {
+      if (!byChat.has(row.chat_id)) byChat.set(row.chat_id, []);
+      try {
+        byChat.get(row.chat_id).push({ id: row.id, data: JSON.parse(row.payload_json) });
+      } catch {
+        this.sql.exec('DELETE FROM pending_queue WHERE id = ?', row.id);
+      }
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const [chatId, entries] of byChat.entries()) {
+      for (const e of entries) {
+        this.sql.exec('DELETE FROM pending_queue WHERE id = ?', e.id);
+      }
+      const newEntries = entries.filter(e => !e.data.duplicate);
+      const totalCount = entries.length;
+      const newCount = newEntries.length;
+      const newPhieuKeys = newEntries.map(e => e.data.so_phieu).filter(Boolean);
+
+      this.sql.exec(
+        'INSERT INTO recent_batches (chat_id, new_count, total_count, so_phieu_json, created_at) VALUES (?, ?, ?, ?, ?)',
+        chatId, newCount, totalCount, JSON.stringify(newPhieuKeys), nowSec
+      );
+
+      if (!newCount) {
+        await sendZaloMessage(this.env, chatId, `Đã kiểm tra ${totalCount} phiếu — tất cả đều bị trùng (0/${totalCount} phiếu mới).`);
+        continue;
+      }
+
+      const totalItems = newEntries.reduce((s, e) => s + (e.data.items?.length || 0), 0);
+      const blocks = [`Đã gom ${totalItems} mục (${newCount}/${totalCount} phiếu mới):`];
+      for (const e of newEntries) {
+        blocks.push(nhapFormatReceiptBlock(e.data));
+      }
+      await sendZaloMessage(this.env, chatId, blocks.join('\n\n'));
+    }
+
+    return { ok: true, sent: true };
+  }
+
+  async alarm() {
+    await this.flushQueue();
+  }
+
+  async fetch(request) {
     const url = new URL(request.url);
+    const p = url.pathname;
+
+    if (request.method === 'POST' && p === '/save') {
+      const body = await request.json();
+      let soPhieu = String(body.so_phieu || '').trim();
+      const ngay = nhapNormalizeDate(body.ngay || '');
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (!soPhieu) {
+        soPhieu = `AUTO_${crypto.randomUUID().slice(0, 8)}`;
+      }
+      const exists = this.sql.exec('SELECT so_phieu FROM phieu WHERE so_phieu = ?', soPhieu).toArray()[0];
+      if (exists && !soPhieu.startsWith('AUTO_')) {
+        return json({ ok: true, duplicate: true, so_phieu: soPhieu });
+      }
+      const nowSec = Number(body.created_at) || Math.floor(Date.now() / 1000);
+      this.sql.exec('INSERT OR REPLACE INTO phieu (so_phieu, ngay, created_at) VALUES (?, ?, ?)', soPhieu, ngay, nowSec);
+      this.sql.exec('DELETE FROM phieu_item WHERE so_phieu = ?', soPhieu);
+      for (const it of items) {
+        this.sql.exec(
+          'INSERT INTO phieu_item (so_phieu, ma_so, ten_hang, dvt, cai_thung, so_thung, so_luong) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          soPhieu,
+          String(it.ma_so || ''),
+          String(it.ten_hang || '').trim(),
+          String(it.dvt || '').trim(),
+          Number(it.cai_thung) || 0,
+          Number(it.so_thung) || 0,
+          Number(it.so_luong) || 0
+        );
+      }
+      return json({ ok: true, duplicate: false, so_phieu: soPhieu });
+    }
+
+    if (request.method === 'POST' && p === '/import') {
+      const body = await request.json();
+      const receipts = Array.isArray(body.receipts) ? body.receipts : [];
+      let imported = 0;
+      let skipped = 0;
+      let itemsAdded = 0;
+      for (const r of receipts) {
+        const sp = String(r.so_phieu || '').trim();
+        if (!sp) continue;
+        const exists = this.sql.exec('SELECT so_phieu FROM phieu WHERE so_phieu = ?', sp).toArray()[0];
+        if (exists) {
+          skipped++;
+          continue;
+        }
+        const ngay = String(r.ngay || '').trim();
+        const createdAt = Number(r.created_at) || Math.floor(Date.now() / 1000);
+        this.sql.exec('INSERT INTO phieu (so_phieu, ngay, created_at) VALUES (?, ?, ?)', sp, ngay, createdAt);
+        const items = Array.isArray(r.items) ? r.items : [];
+        for (const it of items) {
+          const ten = String(it.ten_hang || '').trim();
+          if (!ten) continue;
+          this.sql.exec(
+            'INSERT INTO phieu_item (so_phieu, ma_so, ten_hang, dvt, cai_thung, so_thung, so_luong) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            sp,
+            String(it.ma_so || ''),
+            ten,
+            String(it.dvt || '').trim(),
+            Number(it.cai_thung) || 0,
+            Number(it.so_thung) || 0,
+            Number(it.so_luong) || 0
+          );
+          itemsAdded++;
+        }
+        imported++;
+      }
+      const receiptCount = this.sql.exec('SELECT COUNT(*) AS c FROM phieu').toArray()[0]?.c || 0;
+      return json({ ok: true, imported, skipped, itemsAdded, receiptCount });
+    }
+
+    if (request.method === 'GET' && p === '/list') {
+      return json(this.listReceipts({
+        date: url.searchParams.get('date') || '',
+        limit: url.searchParams.get('limit') || 200
+      }));
+    }
+
+    if (request.method === 'GET' && p === '/search') {
+      return json(this.searchItems(url.searchParams.get('q') || '', url.searchParams.get('date') || ''));
+    }
+
+    if (request.method === 'GET' && p === '/by-date') {
+      return json(this.listReceipts({ date: url.searchParams.get('date') || '', limit: 500 }));
+    }
+
+    if (request.method === 'GET' && p === '/total') {
+      return json(this.totalItems());
+    }
+
+    if (request.method === 'POST' && p === '/delete') {
+      const body = await request.json();
+      const mode = String(body.mode || '');
+
+      if (mode === 'all') {
+        const cnt = this.sql.exec('SELECT COUNT(*) AS c FROM phieu').toArray()[0]?.c || 0;
+        this.sql.exec('DELETE FROM phieu_item');
+        this.sql.exec('DELETE FROM phieu');
+        return json({ ok: true, deletedCount: cnt });
+      }
+
+      if (mode === 'so_phieu') {
+        const sp = String(body.so_phieu || '').trim();
+        this.sql.exec('DELETE FROM phieu_item WHERE so_phieu = ?', sp);
+        this.sql.exec('DELETE FROM phieu WHERE so_phieu = ?', sp);
+        return json({ ok: true, deletedCount: 1 });
+      }
+
+      if (mode === 'date') {
+        const key = nhapParseDateKey(body.date || '');
+        if (!key) return json({ ok: false, error: 'Ngày không hợp lệ.' }, 400);
+        const all = this.sql.exec('SELECT so_phieu, ngay FROM phieu').toArray();
+        const targets = all.filter(r => nhapParseDateKey(r.ngay) === key);
+        for (const t of targets) {
+          this.sql.exec('DELETE FROM phieu_item WHERE so_phieu = ?', t.so_phieu);
+          this.sql.exec('DELETE FROM phieu WHERE so_phieu = ?', t.so_phieu);
+        }
+        return json({ ok: true, deletedCount: targets.length });
+      }
+
+      if (mode === 'keyword') {
+        const kw = nhapStripAccents(body.keyword || '');
+        if (!kw) return json({ ok: false, error: 'Thiếu từ khoá.' }, 400);
+        const items = this.sql.exec('SELECT id, so_phieu, ten_hang, ma_so FROM phieu_item').toArray();
+        const touched = new Set();
+        let deletedItems = 0;
+        for (const it of items) {
+          if (nhapStripAccents(`${it.ten_hang} ${it.ma_so}`).includes(kw)) {
+            this.sql.exec('DELETE FROM phieu_item WHERE id = ?', it.id);
+            touched.add(it.so_phieu);
+            deletedItems++;
+          }
+        }
+        let deletedReceipts = 0;
+        for (const sp of touched) {
+          const remain = this.sql.exec('SELECT COUNT(*) AS c FROM phieu_item WHERE so_phieu = ?', sp).toArray()[0]?.c || 0;
+          if (remain === 0) {
+            this.sql.exec('DELETE FROM phieu WHERE so_phieu = ?', sp);
+            deletedReceipts++;
+          }
+        }
+        return json({ ok: true, deletedItems, deletedReceipts });
+      }
+
+      if (mode === 'batch') {
+        const newCount = Number(body.new_count);
+        const totalCount = Number(body.total_count);
+        const windowSec = Number(body.window) || NHAP_RECENT_WINDOW_SEC;
+        const minTime = Math.floor(Date.now() / 1000) - windowSec;
+        const chatId = String(body.chat_id || '');
+        const batches = this.sql.exec(
+          'SELECT id, new_count, total_count, so_phieu_json, created_at FROM recent_batches WHERE created_at >= ? AND chat_id = ? ORDER BY id DESC',
+          minTime, chatId
+        ).toArray();
+        if (!batches.length) {
+          return json({ ok: false, deletedCount: 0, message: 'Không có đợt gửi nào trong 5 phút qua.' });
+        }
+        const match = batches.find(b => b.new_count === newCount && b.total_count === totalCount);
+        if (!match) {
+          const latest = batches[0];
+          return json({
+            ok: false,
+            deletedCount: 0,
+            message: `Số phiếu không khớp. Đợt gần nhất là ${latest.new_count}/${latest.total_count} phiếu — hãy gõ "xoa ${latest.new_count}/${latest.total_count} phieu".`
+          });
+        }
+        let keys = [];
+        try { keys = JSON.parse(match.so_phieu_json); } catch {}
+        let deletedCount = 0;
+        for (const sp of keys) {
+          this.sql.exec('DELETE FROM phieu_item WHERE so_phieu = ?', sp);
+          this.sql.exec('DELETE FROM phieu WHERE so_phieu = ?', sp);
+          deletedCount++;
+        }
+        this.sql.exec('DELETE FROM recent_batches WHERE id = ?', match.id);
+        return json({ ok: true, deletedCount });
+      }
+
+      return json({ ok: false, error: 'Chế độ xoá không hợp lệ.' }, 400);
+    }
+
+    if (request.method === 'POST' && p === '/recent-image') {
+      const body = await request.json();
+      const nowSec = Math.floor(Date.now() / 1000);
+      this.sql.exec(
+        'INSERT INTO recent_images (chat_id, image_url, status, created_at) VALUES (?, ?, ?, ?)',
+        String(body.chat_id || ''), String(body.image_url || ''), 'pending', nowSec
+      );
+      const id = this.sql.exec('SELECT last_insert_rowid() AS id').toArray()[0]?.id || 0;
+      return json({ ok: true, id });
+    }
+
+    if (request.method === 'POST' && p === '/mark-image') {
+      const body = await request.json();
+      this.sql.exec(
+        'UPDATE recent_images SET status = ?, so_phieu = ?, error = ? WHERE id = ?',
+        String(body.status || 'ok'), String(body.so_phieu || ''), String(body.error || ''), Number(body.id) || 0
+      );
+      return json({ ok: true });
+    }
+
+    if (request.method === 'GET' && p === '/recent-images') {
+      const windowSec = Number(url.searchParams.get('window')) || NHAP_RECENT_WINDOW_SEC;
+      const minTime = Math.floor(Date.now() / 1000) - windowSec;
+      const chatId = url.searchParams.get('chat_id') || '';
+      const rows = chatId
+        ? this.sql.exec('SELECT * FROM recent_images WHERE created_at >= ? AND chat_id = ? ORDER BY id ASC', minTime, chatId).toArray()
+        : this.sql.exec('SELECT * FROM recent_images WHERE created_at >= ? ORDER BY id ASC', minTime).toArray();
+      return json({ ok: true, images: rows });
+    }
+
+    if (request.method === 'POST' && p === '/queue-push') {
+      const body = await request.json();
+      const nowSec = Math.floor(Date.now() / 1000);
+      this.sql.exec(
+        'INSERT INTO pending_queue (chat_id, payload_json, created_at) VALUES (?, ?, ?)',
+        String(body.chat_id || ''), JSON.stringify(body), nowSec
+      );
+      await this.ctx.storage.setAlarm(Date.now() + NHAP_BATCH_DELAY_MS);
+      return json({ ok: true });
+    }
+
+    if (request.method === 'POST' && p === '/queue-flush') {
+      const body = await request.json().catch(() => ({}));
+      return json(await this.flushQueue(String(body.chat_id || '')));
+    }
+
+    return json({ ok: false, error: 'Unknown DO route' }, 404);
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname === '/api/zalo/webhook') return handleZaloWebhook(request, env, ctx);
+    if (url.pathname === '/api/zalo/setup-webhook') return handleZaloSetupWebhook(request, env);
+    if (url.pathname.startsWith('/api/nhaphang/')) return handleNhapApi(request, env, url);
     if (request.method === 'GET' && url.pathname === '/api/health/config') return json(await configHealth(env));
     if (url.pathname === '/api/print-agent/connect' || url.pathname === '/api/sapo/bridge/connect') {
       if (!env.PRINT_BROKER) return json({ ok: false, error: 'Print Broker chưa được cấu hình.' }, 503);

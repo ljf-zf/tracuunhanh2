@@ -165,3 +165,50 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
 .late-icon-btn{width:38px;height:38px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
 .late-refresh-btn.loading svg{animation:lateSpin .8s linear infinite}
 .late-title-wrap{text-align:center}
+
+/* Nhập hàng (Zalo Bot + Durable Object SQLite) */
+.topbar-actions{display:flex;align-items:center;gap:8px;min-width:0}
+.nhap-trigger-btn{display:inline-flex;align-items:center;gap:6px;border:1px solid #c9e2d0;border-radius:13px;background:#eef7f0;color:#14532d;padding:9px 11px;font:800 13.5px/1.1 inherit;cursor:pointer;white-space:nowrap}
+.nhap-trigger-btn.active{background:#14532d;color:#fff;border-color:#14532d}
+.nhap-trigger-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:18px;padding:0 5px;border-radius:99px;background:#166534;color:#fff;font-size:11px;font-weight:900;line-height:1}
+.nhap-trigger-btn.active .nhap-trigger-count{background:#fff;color:#14532d}
+.nhap-panel{margin-top:4px}
+.nhap-toolbar{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #d7e6da;border-radius:20px;padding:14px;box-shadow:0 6px 20px rgba(21,57,29,.06)}
+.nhap-title-wrap{flex:1;min-width:0;text-align:center}
+.nhap-title-wrap h2{font-size:17px;margin:0;color:#14532d;letter-spacing:-.25px}
+.nhap-title-wrap p{font-size:11px;margin:3px 0 0}
+.nhap-icon-btn{width:38px;height:38px;padding:0;border:1px solid #dbe4dc;background:#f8faf8;color:#173a24;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+.nhap-icon-btn:disabled{opacity:.55;cursor:wait}
+.nhap-controls{display:flex;gap:8px;margin-top:12px}
+.nhap-search-wrap{display:flex;align-items:center;flex:1;min-width:0;height:44px;border:1.5px solid #cfdcd1;border-radius:13px;padding:0 10px;background:#fff}
+.nhap-search-wrap input{width:100%;min-width:0;border:0;background:transparent;font-size:14px;font-weight:650;color:#173a24}
+.nhap-date-input{height:44px;border:1.5px solid #cfdcd1;border-radius:13px;padding:0 8px;background:#fff;color:#173a24;font-size:12.5px;font-weight:700;max-width:138px}
+.nhap-action-bar{display:flex;gap:6px;margin:10px 0 12px;flex-wrap:wrap}
+.nhap-pill{border:1px solid #dce5dd;border-radius:10px;background:#fff;color:#526157;font:750 12px/1.1 inherit;padding:8px 11px;cursor:pointer}
+.nhap-pill.active{background:#14532d;color:#fff;border-color:#14532d}
+.nhap-pill-ghost{margin-left:auto;background:#f8faf8;color:#166534;border-style:dashed;border-color:#b8d4be}
+.nhap-card{background:#fff;border:1px solid #e3eae4;border-radius:18px;margin:0 0 10px;padding:13px 14px;box-shadow:0 4px 14px #163b1d06}
+.nhap-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.nhap-card-date{font-size:13.5px;font-weight:850;color:#14532d}
+.nhap-card-meta{font-size:11px;color:#78847b;font-weight:700}
+.nhap-del-btn{border:0;background:#fee2e2;color:#b91c1c;width:26px;height:26px;border-radius:8px;font-size:16px;font-weight:800;line-height:1;cursor:pointer;flex-shrink:0}
+.nhap-item-row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid #eff2ef;font-size:13px;line-height:1.4}
+.nhap-item-row:first-of-type{border-top:0;padding-top:2px}
+.nhap-item-name{flex:1;min-width:0;color:#1e2922;overflow-wrap:anywhere}
+.nhap-item-qty{flex:0 0 auto;white-space:nowrap;font-weight:850;color:#14532d}
+@media(max-width:519px){.nhap-controls{flex-wrap:wrap}.nhap-date-input{max-width:none;width:100%}.nhap-trigger-btn{padding:8px 10px;font-size:12.5px}}
+
+/* 2x2 square status grid with 4 distinct shapes (circle, square, diamond, triangle) */
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.topbar .nhap-trigger-btn{margin:0 auto}
+.printer-status{display:grid;grid-template-columns:repeat(2,10px);grid-template-rows:repeat(2,10px);gap:5px;place-items:center;flex:0 0 auto;margin:0 2px 0 0;padding:4px;border-radius:8px;background:transparent}
+.printer-dot{display:block;width:9px;height:9px;flex:none;background:#9ca3af;border-radius:0;box-shadow:none;filter:none}
+.printer-dot.shape-circle{border-radius:50%}
+.printer-dot.shape-square{border-radius:2px;width:8.5px;height:8.5px}
+.printer-dot.shape-diamond{border-radius:1.5px;width:7.5px;height:7.5px;transform:rotate(45deg)}
+.printer-dot.shape-triangle{width:10px;height:9px;border-radius:0;clip-path:polygon(50% 4%,100% 96%,0% 96%)}
+.printer-dot.connected{background:#16a34a;box-shadow:0 0 0 2px #16a34a1e}
+.printer-dot.disconnected{background:#dc2626;box-shadow:0 0 0 2px #dc26261e}
+.printer-dot.shape-triangle.connected{box-shadow:none;filter:drop-shadow(0 0 2px #16a34a88)}
+.printer-dot.shape-triangle.disconnected{box-shadow:none;filter:drop-shadow(0 0 2px #dc262688)}
+@media(max-width:519px){.printer-status{margin-left:0;gap:5px}.printer-dot.shape-circle,.printer-dot.shape-square{width:8.5px;height:8.5px}.printer-dot.shape-diamond{width:7px;height:7px}.printer-dot.shape-triangle{width:9.5px;height:8.5px}}

@@ -29,11 +29,13 @@
   },
   "durable_objects": {
     "bindings": [
-      { "name": "PRINT_BROKER", "class_name": "PrintBroker" }
+      { "name": "PRINT_BROKER", "class_name": "PrintBroker" },
+      { "name": "NHAP_STORE", "class_name": "NhapHangStore" }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["PrintBroker"] }
+    { "tag": "v1", "new_sqlite_classes": ["PrintBroker"] },
+    { "tag": "v2", "new_sqlite_classes": ["NhapHangStore"] }
   ],
   "kv_namespaces": [
     {

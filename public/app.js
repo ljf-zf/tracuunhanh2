@@ -253,12 +253,14 @@ async function updatePrinterStatus() {
     const connected = response.ok && Boolean(data.connected);
     const bridgeConnected = response.ok && Boolean(data.bridgeConnected);
     const ascamConnected = response.ok && Boolean(data.ascamConnected);
+    const zaloConnected = response.ok && Boolean(data.zaloConnected);
     const version = String(data.agentVersion || '');
-    lastPrinterState = { connected, bridgeConnected, ascamConnected, agentVersion: version, checkedAt: Date.now() };
+    lastPrinterState = { connected, bridgeConnected, ascamConnected, zaloConnected, agentVersion: version, checkedAt: Date.now() };
     indicator.className = 'printer-status';
     const agentDot = indicator.querySelector('.printer-agent-dot');
     const bridgeDot = indicator.querySelector('.printer-bridge-dot');
     const ascamDot = indicator.querySelector('.printer-ascam-dot');
+    const zaloDot = indicator.querySelector('.printer-zalo-dot');
     agentDot.classList.toggle('connected', connected);
     agentDot.classList.toggle('disconnected', !connected);
     bridgeDot.classList.toggle('connected', bridgeConnected);
@@ -266,11 +268,16 @@ async function updatePrinterStatus() {
     if (ascamDot) {
       ascamDot.classList.toggle('connected', ascamConnected);
       ascamDot.classList.toggle('disconnected', !ascamConnected);
-      ascamDot.title = ascamConnected ? 'ASCAM đã kết nối' : 'ASCAM chưa kết nối';
+      ascamDot.title = ascamConnected ? 'ASCAM đã kết nối (hình thoi)' : 'ASCAM chưa kết nối (hình thoi)';
     }
-    agentDot.title = connected ? `Máy in đã kết nối${version ? ' · Agent v' + version : ''}` : 'Máy in chưa kết nối';
-    bridgeDot.title = bridgeConnected ? 'Sapo Bridge đã kết nối' : 'Sapo Bridge chưa kết nối';
-    indicator.setAttribute('aria-label', `${agentDot.title}; ${bridgeDot.title}${ascamDot ? '; ' + ascamDot.title : ''}`);
+    if (zaloDot) {
+      zaloDot.classList.toggle('connected', zaloConnected);
+      zaloDot.classList.toggle('disconnected', !zaloConnected);
+      zaloDot.title = zaloConnected ? 'Zalo Bot đã sẵn sàng (tam giác)' : 'Zalo Bot thiếu Token/Gemini Key (tam giác)';
+    }
+    agentDot.title = connected ? `Máy in đã kết nối (tròn)${version ? ' · Agent v' + version : ''}` : 'Máy in chưa kết nối (tròn)';
+    bridgeDot.title = bridgeConnected ? 'Sapo Bridge đã kết nối (vuông)' : 'Sapo Bridge chưa kết nối (vuông)';
+    indicator.setAttribute('aria-label', `${agentDot.title}; ${bridgeDot.title}${ascamDot ? '; ' + ascamDot.title : ''}${zaloDot ? '; ' + zaloDot.title : ''}`);
   } catch (_) {
     indicator.className = 'printer-status';
     for (const dot of indicator.querySelectorAll('.printer-dot')) { dot.classList.remove('connected'); dot.classList.add('disconnected'); }
@@ -995,6 +1002,7 @@ function openLateOrdersPanel() {
   const latePanel = $('late-orders-panel');
   if (!latePanel) return;
   searchPanel.classList.add('hidden');
+  if ($('nhap-panel')) $('nhap-panel').classList.add('hidden');
   latePanel.classList.remove('hidden');
   setStatus('');
   if (lateOrdersLoadedOnce) {
@@ -1042,4 +1050,266 @@ if ($('late-results')) {
   });
 }
 
-(function init() { searchPanel.classList.remove('hidden'); setStatus('Sẵn sàng tra cứu đơn hàng.'); updatePrinterStatus(); setInterval(updatePrinterStatus, 30000); loadLateOrders({ force: false, silent: true }); setInterval(() => loadLateOrders({ force: false, silent: true }), 180000); })();
+
+// ============================================================
+// NHẬP HÀNG TAB (Golden Tech)
+// ============================================================
+let nhapMode = 'list'; // 'list' | 'total'
+let nhapSearchTimer = null;
+let nhapLoading = false;
+
+function nhapDateInputToVN(val) {
+  const m = String(val || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+function nhapFormatQty(it) {
+  const sl = Number(it.so_luong) || 0;
+  const ct = Number(it.cai_thung) || 0;
+  const st = Number(it.so_thung) || 0;
+  const dvt = String(it.dvt || '').trim();
+  if (ct > 0 && st > 0) return `×${sl} (${st}x${ct})`;
+  return dvt ? `×${sl} ${escapeHtml(dvt)}` : `×${sl}`;
+}
+
+function updateNhapTriggerBadge(count) {
+  const el = $('nhap-trigger-count');
+  if (!el) return;
+  const n = Number(count) || 0;
+  el.textContent = String(n);
+  el.classList.toggle('hidden', n <= 0);
+}
+
+async function fetchNhapBadgeSilent() {
+  try {
+    const res = await fetch('/api/nhaphang/list?limit=1', { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) updateNhapTriggerBadge(data.receiptCount || 0);
+  } catch (_) {}
+}
+
+function renderNhapReceipts(receipts) {
+  const box = $('nhap-results');
+  if (!box) return;
+  if (!receipts.length) {
+    box.innerHTML = '<div class="empty-state"><strong>Chưa có phiếu nào</strong><br>Gửi ảnh cho Bot Zalo hoặc bấm <b>Import JSON</b> để nạp dữ liệu cũ.</div>';
+    return;
+  }
+  box.innerHTML = receipts.map(r => {
+    const items = Array.isArray(r.items) ? r.items : [];
+    const sp = String(r.so_phieu || '');
+    const ngay = escapeHtml(r.ngay || 'Không rõ ngày');
+    const itemsHtml = items.map(it =>
+      `<div class="nhap-item-row">
+        <span class="nhap-item-name">${escapeHtml(it.ten_hang || '')}</span>
+        <span class="nhap-item-qty">${nhapFormatQty(it)}</span>
+      </div>`
+    ).join('');
+    return `<article class="nhap-card" data-so-phieu="${escapeHtml(sp)}">
+      <div class="nhap-card-head">
+        <div>
+          <div class="nhap-card-title">Ngày ${ngay} · ${items.length} mục</div>
+          <div class="nhap-card-sub">${sp && !sp.startsWith('AUTO_') ? `Số phiếu: ${escapeHtml(sp)}` : 'Phiếu không mã'}</div>
+        </div>
+        <button type="button" class="nhap-del-btn" data-nhap-del="${escapeHtml(sp)}" title="Xoá phiếu">Xoá</button>
+      </div>
+      <div class="nhap-card-items">${itemsHtml}</div>
+    </article>`;
+  }).join('');
+}
+
+function renderNhapSearchItems(items, query) {
+  const box = $('nhap-results');
+  if (!box) return;
+  if (!items.length) {
+    box.innerHTML = `<div class="empty-state"><strong>Không tìm thấy</strong><br>Không có mặt hàng nào khớp "${escapeHtml(query)}".</div>`;
+    return;
+  }
+  const byDate = new Map();
+  for (const it of items) {
+    const d = String(it.ngay || 'Không rõ ngày').replace(/-/g, '/');
+    if (!byDate.has(d)) byDate.set(d, []);
+    byDate.get(d).push(it);
+  }
+  const html = [];
+  for (const [d, list] of byDate.entries()) {
+    const rows = list.map(it =>
+      `<div class="nhap-item-row">
+        <span class="nhap-item-name">${escapeHtml(it.ten_hang || '')}</span>
+        <span class="nhap-item-qty">${nhapFormatQty(it)}</span>
+      </div>`
+    ).join('');
+    html.push(`<article class="nhap-card">
+      <div class="nhap-card-head">
+        <div>
+          <div class="nhap-card-title">Ngày ${escapeHtml(d)} · ${list.length} mục</div>
+        </div>
+      </div>
+      <div class="nhap-card-items">${rows}</div>
+    </article>`);
+  }
+  box.innerHTML = html.join('');
+}
+
+function renderNhapTotal(items) {
+  const box = $('nhap-results');
+  if (!box) return;
+  if (!items.length) {
+    box.innerHTML = '<div class="empty-state"><strong>Chưa có dữ liệu</strong><br>Chưa có mặt hàng nào để cộng dồn.</div>';
+    return;
+  }
+  const rows = items.map(it =>
+    `<div class="nhap-item-row">
+      <span class="nhap-item-name">${escapeHtml(it.ten_hang || '')}</span>
+      <span class="nhap-item-qty">×${Number(it.so_luong) || 0}${it.dvt ? ' ' + escapeHtml(it.dvt) : ''}</span>
+    </div>`
+  ).join('');
+  box.innerHTML = `<article class="nhap-card"><div class="nhap-card-items">${rows}</div></article>`;
+}
+
+async function loadNhapView() {
+  if (nhapLoading) return;
+  nhapLoading = true;
+  const sub = $('nhap-subtitle');
+  const q = ($('nhap-search')?.value || '').trim();
+  const dateVN = nhapDateInputToVN($('nhap-date')?.value || '');
+  const refreshBtn = $('nhap-refresh-button');
+  if (refreshBtn) { refreshBtn.disabled = true; refreshBtn.classList.add('loading'); }
+  try {
+    if (q) {
+      const params = new URLSearchParams({ q });
+      if (dateVN) params.set('date', dateVN);
+      const res = await fetch(`/api/nhaphang/search?${params.toString()}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Lỗi tra cứu nhập hàng.');
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (sub) sub.textContent = `Tìm thấy ${items.length} mục cho "${q}" (ngày cũ → mới)`;
+      renderNhapSearchItems(items, q);
+      return;
+    }
+
+    if (nhapMode === 'total') {
+      const res = await fetch('/api/nhaphang/total', { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Lỗi tải tổng hợp.');
+      const items = Array.isArray(data.items) ? data.items : [];
+      updateNhapTriggerBadge(data.receiptCount || 0);
+      if (sub) sub.textContent = `${items.length} mặt hàng · ${data.receiptCount || 0} phiếu`;
+      renderNhapTotal(items);
+      return;
+    }
+
+    const params = new URLSearchParams({ limit: '300' });
+    if (dateVN) params.set('date', dateVN);
+    const res = await fetch(`/api/nhaphang/list?${params.toString()}`, { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Lỗi tải danh sách phiếu.');
+    const receipts = Array.isArray(data.receipts) ? data.receipts : [];
+    updateNhapTriggerBadge(data.receiptCount || 0);
+    if (sub) sub.textContent = dateVN
+      ? `Ngày ${dateVN}: ${receipts.length} phiếu`
+      : `${data.receiptCount || 0} phiếu · ${data.totalItems || 0} mục`;
+    renderNhapReceipts(receipts);
+  } catch (err) {
+    if (sub) sub.textContent = err.message || 'Lỗi tải dữ liệu nhập hàng.';
+    if ($('nhap-results')) {
+      $('nhap-results').innerHTML = `<div class="empty-state"><strong>Không tải được dữ liệu</strong><br>${escapeHtml(err.message || '')}</div>`;
+    }
+  } finally {
+    nhapLoading = false;
+    if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.classList.remove('loading'); }
+  }
+}
+
+function openNhapPanel() {
+  const panel = $('nhap-panel');
+  if (!panel) return;
+  searchPanel.classList.add('hidden');
+  if ($('late-orders-panel')) $('late-orders-panel').classList.add('hidden');
+  panel.classList.remove('hidden');
+  setStatus('');
+  loadNhapView();
+}
+
+function closeNhapPanel() {
+  const panel = $('nhap-panel');
+  if (panel) panel.classList.add('hidden');
+  searchPanel.classList.remove('hidden');
+}
+
+if ($('nhap-trigger')) $('nhap-trigger').addEventListener('click', () => {
+  const panel = $('nhap-panel');
+  if (panel && !panel.classList.contains('hidden')) closeNhapPanel();
+  else openNhapPanel();
+});
+if ($('nhap-back-button')) $('nhap-back-button').addEventListener('click', closeNhapPanel);
+if ($('nhap-refresh-button')) $('nhap-refresh-button').addEventListener('click', loadNhapView);
+if ($('nhap-tab-list')) $('nhap-tab-list').addEventListener('click', () => {
+  nhapMode = 'list';
+  $('nhap-tab-list').classList.add('active');
+  if ($('nhap-tab-total')) $('nhap-tab-total').classList.remove('active');
+  loadNhapView();
+});
+if ($('nhap-tab-total')) $('nhap-tab-total').addEventListener('click', () => {
+  nhapMode = 'total';
+  $('nhap-tab-total').classList.add('active');
+  if ($('nhap-tab-list')) $('nhap-tab-list').classList.remove('active');
+  loadNhapView();
+});
+if ($('nhap-search')) $('nhap-search').addEventListener('input', () => {
+  clearTimeout(nhapSearchTimer);
+  nhapSearchTimer = setTimeout(loadNhapView, 220);
+});
+if ($('nhap-search-clear')) $('nhap-search-clear').addEventListener('click', () => {
+  if ($('nhap-search')) $('nhap-search').value = '';
+  loadNhapView();
+});
+if ($('nhap-date')) $('nhap-date').addEventListener('change', loadNhapView);
+if ($('nhap-import-btn') && $('nhap-import-file')) {
+  $('nhap-import-btn').addEventListener('click', () => $('nhap-import-file').click());
+  $('nhap-import-file').addEventListener('change', async event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await fetch('/api/nhaphang/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(parsed)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Import thất bại.');
+      setStatus(`Đã import ${data.imported || 0} phiếu (${data.itemsAdded || 0} mục), bỏ qua ${data.skipped || 0} phiếu trùng.`, 'ok');
+      await loadNhapView();
+    } catch (err) {
+      setStatus(`Lỗi import JSON: ${err.message || err}`, 'error');
+    } finally {
+      event.target.value = '';
+    }
+  });
+}
+if ($('nhap-results')) {
+  $('nhap-results').addEventListener('click', async event => {
+    const btn = event.target.closest('[data-nhap-del]');
+    if (!btn) return;
+    const sp = btn.dataset.nhapDel;
+    if (!sp) return;
+    if (!confirm(`Xoá phiếu ${sp}?`)) return;
+    try {
+      const res = await fetch('/api/nhaphang/delete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'so_phieu', so_phieu: sp })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Không xoá được phiếu.');
+      await loadNhapView();
+    } catch (err) {
+      setStatus(`Lỗi xoá phiếu: ${err.message || err}`, 'error');
+    }
+  });
+}
+
+(function init() { searchPanel.classList.remove('hidden'); setStatus('Sẵn sàng tra cứu đơn hàng.'); updatePrinterStatus(); setInterval(updatePrinterStatus, 30000); loadLateOrders({ force: false, silent: true }); setInterval(() => loadLateOrders({ force: false, silent: true }), 180000); fetchNhapBadgeSilent(); })();
