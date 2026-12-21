@@ -457,3 +457,132 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
   .late-trigger-btn,.nhap-trigger-btn{height:35px;padding:0 10px;font-size:12.5px}
   .nhap-item-row{font-size:12.5px;column-gap:10px}
 }
+
+/* === Final Polish (based on tracuunhanh2-nhaphang (7).zip) === */
+/* Main screen: make QR button slim & tall like Tạo QR (keep original light-green colors), snug right for wider search box */
+.search-form{gap:5px;flex-wrap:nowrap}
+.custom-qr-button{flex:0 0 38px;width:38px;height:54px;border-radius:12px;padding:4px 2px}
+.scan-button{
+  flex:0 0 38px;
+  width:38px;
+  min-width:38px;
+  height:54px;
+  min-height:54px;
+  border-radius:12px;
+  padding:4px 2px;
+  font-size:11px;
+  font-weight:800;
+  line-height:1.1;
+  background:#eef7f0;
+  color:#14532d;
+  border:1px solid #cfe0d2;
+}
+@media(max-width:519px){
+  .search-form{gap:5px;flex-wrap:nowrap}
+  .custom-qr-button{flex:0 0 36px;width:36px;height:50px;font-size:10.5px}
+  .scan-button{flex:0 0 36px;width:36px;min-width:36px;height:50px;min-height:50px;font-size:10.5px}
+}
+
+/* Nhập hàng top row: Import icon on left, half-width date picker right beside it (left-aligned) */
+.nhap-top-row{
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  gap:8px;
+  margin-top:11px;
+}
+.nhap-import-icon-btn{
+  width:40px;
+  height:40px;
+  flex:0 0 40px;
+  border:1.5px solid #c9e2d0;
+  border-radius:12px;
+  background:#eef7f0;
+  color:#14532d;
+}
+.nhap-date-wrap{
+  flex:0 0 auto;
+  width:168px;
+  max-width:52%;
+  height:40px;
+  border:1.5px solid #cfdcd1;
+  border-radius:12px;
+  background:#fff;
+  padding:0 10px;
+  gap:6px;
+}
+/* Make whole date field clickable without duplicate right-side calendar icon */
+.nhap-date-input{
+  position:relative;
+  z-index:1;
+  cursor:pointer;
+}
+.nhap-date-input::-webkit-calendar-picker-indicator{
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  opacity:0;
+  cursor:pointer;
+  margin:0;
+  padding:0;
+}
+.nhap-date-placeholder{
+  left:31px;
+  font-size:12.5px;
+  white-space:nowrap;
+}
+
+/* Nhập hàng search bar: prominent & full-sized like main screen */
+.nhap-search-row{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  margin-top:10px;
+}
+.nhap-search-wrap{
+  flex:1;
+  min-width:0;
+  height:54px;
+  border:1.5px solid #cfdcd1;
+  border-radius:15px;
+  padding:0 10px 0 12px;
+  background:#fbfdfb;
+  gap:8px;
+}
+.nhap-search-wrap:focus-within{
+  border-color:#23834a;
+  box-shadow:0 0 0 3px #23834a14;
+}
+.nhap-search-glyph{
+  font-size:23px;
+  color:#6a7b6e;
+  line-height:1;
+  flex:0 0 auto;
+}
+.nhap-search-wrap input{
+  font-size:18px;
+  font-weight:750;
+  color:#173a24;
+  letter-spacing:.3px;
+}
+.nhap-search-wrap input::placeholder{
+  color:#b4c0b7;
+  font-weight:650;
+  letter-spacing:0;
+}
+.nhap-search-btn{
+  height:54px;
+  padding:0 16px;
+  border-radius:15px;
+  font-size:14px;
+  font-weight:800;
+  background:#14532d;
+  color:#fff;
+}
+@media(max-width:519px){
+  .nhap-search-wrap{height:50px;padding:0 9px 0 11px}
+  .nhap-search-glyph{font-size:21px}
+  .nhap-search-wrap input{font-size:16.5px}
+  .nhap-search-btn{height:50px;padding:0 14px;font-size:13.5px}
+}
