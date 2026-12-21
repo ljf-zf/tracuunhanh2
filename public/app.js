@@ -973,7 +973,7 @@ async function loadLateOrders(options = {}) {
     if (!res.ok || !data.ok) throw new Error(data.error || 'Không tải được danh sách đơn trễ.');
     lateOrdersData = Array.isArray(data.orders) ? data.orders : [];
     lateOrdersLoadedOnce = true;
-    lateMetaText = `Đơn tạo từ ${data.cutoffDate || ''} trở về trước · Đã quét ${Number(data.totalChecked) || 0} đơn`;
+  
     updateLateTriggerUi(lateOrdersData.length);
     if ($('late-subtitle')) $('late-subtitle').textContent = `${lateOrdersData.length} đơn trễ · ${lateMetaText}`;
     if (!silent) {
