@@ -212,3 +212,248 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
 .printer-dot.shape-triangle.connected{box-shadow:none;filter:drop-shadow(0 0 2px #16a34a88)}
 .printer-dot.shape-triangle.disconnected{box-shadow:none;filter:drop-shadow(0 0 2px #dc262688)}
 @media(max-width:519px){.printer-status{margin-left:0;gap:5px}.printer-dot.shape-circle,.printer-dot.shape-square{width:8.5px;height:8.5px}.printer-dot.shape-diamond{width:7px;height:7px}.printer-dot.shape-triangle{width:9.5px;height:8.5px}}
+
+/* === Nhập hàng Mobile Polish & Topbar Optical Balance === */
+.topbar{gap:8px}
+.late-trigger-btn,
+.nhap-trigger-btn{
+  height:36px;
+  padding:0 12px;
+  border-radius:12px;
+  font-size:13px;
+  font-weight:750;
+  line-height:1;
+  gap:6px;
+  white-space:nowrap;
+  box-sizing:border-box;
+  flex-shrink:0;
+}
+.late-trigger-btn{
+  animation:latePulseSoft 2.3s ease-in-out infinite;
+  box-shadow:0 2px 8px rgba(220,38,38,.22);
+}
+@keyframes latePulseSoft{
+  0%,100%{box-shadow:0 2px 8px rgba(220,38,38,.22),0 0 0 0 rgba(220,38,38,.24)}
+  50%{box-shadow:0 2px 10px rgba(220,38,38,.34),0 0 0 4px rgba(220,38,38,0)}
+}
+.late-trigger-count,
+.nhap-trigger-count{
+  min-width:20px;
+  height:20px;
+  padding:0 6px;
+  font-size:11px;
+  font-weight:850;
+  line-height:1;
+  border-radius:99px;
+}
+.nhap-trigger-btn{
+  background:#eef7f0;
+  border:1px solid #c9e2d0;
+  color:#14532d;
+}
+.nhap-toolbar{
+  padding:12px;
+  gap:8px;
+}
+.nhap-title-wrap h2{font-size:16.5px;margin:0}
+.nhap-title-wrap p{
+  font-size:11.5px;
+  margin:3px 0 0;
+  color:#6c7b72;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+/* Row 1: compact date picker + icon-only Import button */
+.nhap-top-row{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-top:11px;
+}
+.nhap-date-wrap{
+  position:relative;
+  flex:1;
+  min-width:0;
+  height:42px;
+  border:1.5px solid #cfdcd1;
+  border-radius:13px;
+  background:#fff;
+  display:flex;
+  align-items:center;
+  padding:0 10px;
+  gap:7px;
+  overflow:hidden;
+}
+.nhap-date-icon{color:#5e6f65;flex:0 0 auto;pointer-events:none}
+.nhap-date-placeholder{
+  position:absolute;
+  left:32px;
+  top:50%;
+  transform:translateY(-50%);
+  font-size:13px;
+  font-weight:600;
+  color:#9aa79f;
+  pointer-events:none;
+}
+.nhap-date-wrap.has-value .nhap-date-placeholder{display:none}
+.nhap-date-input{
+  flex:1;
+  min-width:0;
+  width:100%;
+  max-width:none !important;
+  height:100%;
+  border:0 !important;
+  padding:0 !important;
+  margin:0;
+  background:transparent;
+  font-size:13px;
+  font-weight:700;
+  color:#173a24;
+  -webkit-appearance:none;
+  appearance:none;
+}
+.nhap-date-wrap:not(.has-value) .nhap-date-input{
+  color:transparent;
+}
+.nhap-date-wrap:not(.has-value) .nhap-date-input::-webkit-datetime-edit{
+  color:transparent;
+}
+.nhap-date-clear{
+  position:relative;
+  z-index:2;
+  border:0;
+  background:#eef2ef;
+  color:#526157;
+  width:22px;
+  height:22px;
+  border-radius:50%;
+  font-size:15px;
+  line-height:1;
+  padding:0;
+  flex:0 0 22px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+}
+.nhap-import-icon-btn{
+  width:42px;
+  height:42px;
+  flex:0 0 42px;
+  border:1.5px solid #c9e2d0;
+  border-radius:13px;
+  background:#eef7f0;
+  color:#14532d;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+  padding:0;
+}
+.nhap-import-icon-btn:active{transform:scale(.96);background:#dcf0e1}
+/* Row 2: search bar + Search button */
+.nhap-search-row{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-top:8px;
+}
+.nhap-search-wrap{
+  height:44px;
+  padding:0 10px 0 12px;
+}
+.nhap-search-wrap input::placeholder{
+  color:#9aa79f;
+  letter-spacing:2px;
+}
+.nhap-search-btn{
+  height:44px;
+  padding:0 15px;
+  border:0;
+  border-radius:13px;
+  background:#14532d;
+  color:#fff;
+  font:800 13.5px/1 inherit;
+  cursor:pointer;
+  flex:0 0 auto;
+  white-space:nowrap;
+  box-shadow:0 3px 9px #14532d1f;
+}
+.nhap-search-btn:active{transform:scale(.97)}
+/* Row 3: Theo phiếu / Cộng dồn matching main screen .scope-tabs */
+.nhap-scope-tabs{
+  margin:10px 0 12px;
+}
+.nhap-scope-tabs .scope-tab{
+  padding:10px 8px;
+  font-size:13px;
+}
+/* Cards, delete icon button & strict item-name vs qty separation */
+.nhap-card{
+  padding:12px 13px;
+  border-radius:16px;
+}
+.nhap-card-head{
+  align-items:flex-start;
+  gap:10px;
+  margin-bottom:8px;
+}
+.nhap-card-title{
+  font-size:13.5px;
+  font-weight:850;
+  color:#14532d;
+  line-height:1.3;
+}
+.nhap-card-sub{
+  font-size:11px;
+  color:#6c7b72;
+  font-weight:650;
+  margin-top:2px;
+  overflow-wrap:anywhere;
+}
+.nhap-del-btn{
+  width:32px;
+  height:32px;
+  min-width:32px;
+  padding:0;
+  border:1px solid #fecaca;
+  border-radius:10px;
+  background:#fef2f2;
+  color:#b91c1c;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:0 0 32px;
+  cursor:pointer;
+}
+.nhap-del-btn:active{background:#fee2e2;transform:scale(.95)}
+.nhap-item-row{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:baseline;
+  column-gap:12px;
+  padding:7px 0;
+  border-top:1px solid #eff2ef;
+  font-size:12.8px;
+  line-height:1.38;
+}
+.nhap-item-row:first-of-type{border-top:0;padding-top:2px}
+.nhap-item-name{
+  min-width:0;
+  color:#1e2922;
+  overflow-wrap:anywhere;
+  word-break:break-word;
+  padding-right:2px;
+}
+.nhap-item-qty{
+  white-space:nowrap;
+  text-align:right;
+  font-weight:850;
+  color:#14532d;
+  font-variant-numeric:tabular-nums;
+}
+@media(max-width:519px){
+  .late-trigger-btn,.nhap-trigger-btn{height:35px;padding:0 10px;font-size:12.5px}
+  .nhap-item-row{font-size:12.5px;column-gap:10px}
+}

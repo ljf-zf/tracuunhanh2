@@ -1112,7 +1112,7 @@ function renderNhapReceipts(receipts) {
           <div class="nhap-card-title">Ngày ${ngay} · ${items.length} mục</div>
           <div class="nhap-card-sub">${sp && !sp.startsWith('AUTO_') ? `Số phiếu: ${escapeHtml(sp)}` : 'Phiếu không mã'}</div>
         </div>
-        <button type="button" class="nhap-del-btn" data-nhap-del="${escapeHtml(sp)}" title="Xoá phiếu">Xoá</button>
+        <button type="button" class="nhap-del-btn" data-nhap-del="${escapeHtml(sp)}" aria-label="Xoá phiếu" title="Xoá phiếu"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
       </div>
       <div class="nhap-card-items">${itemsHtml}</div>
     </article>`;
@@ -1184,7 +1184,7 @@ async function loadNhapView() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || 'Lỗi tra cứu nhập hàng.');
       const items = Array.isArray(data.items) ? data.items : [];
-      if (sub) sub.textContent = `Tìm thấy ${items.length} mục cho "${q}" (ngày cũ → mới)`;
+      if (sub) sub.textContent = "Nhập mã SKU hoặc tên hàng";
       renderNhapSearchItems(items, q);
       return;
     }
@@ -1195,7 +1195,7 @@ async function loadNhapView() {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Lỗi tải tổng hợp.');
       const items = Array.isArray(data.items) ? data.items : [];
       updateNhapTriggerBadge(data.receiptCount || 0);
-      if (sub) sub.textContent = `${items.length} mặt hàng · ${data.receiptCount || 0} phiếu`;
+      if (sub) sub.textContent = "Nhập mã SKU hoặc tên hàng";
       renderNhapTotal(items);
       return;
     }
@@ -1207,9 +1207,7 @@ async function loadNhapView() {
     if (!res.ok || !data.ok) throw new Error(data.error || 'Lỗi tải danh sách phiếu.');
     const receipts = Array.isArray(data.receipts) ? data.receipts : [];
     updateNhapTriggerBadge(data.receiptCount || 0);
-    if (sub) sub.textContent = dateVN
-      ? `Ngày ${dateVN}: ${receipts.length} phiếu`
-      : `${data.receiptCount || 0} phiếu · ${data.totalItems || 0} mục`;
+    if (sub) sub.textContent = "Nhập mã SKU hoặc tên hàng";
     renderNhapReceipts(receipts);
   } catch (err) {
     if (sub) sub.textContent = err.message || 'Lỗi tải dữ liệu nhập hàng.';
@@ -1229,6 +1227,7 @@ function openNhapPanel() {
   if ($('late-orders-panel')) $('late-orders-panel').classList.add('hidden');
   panel.classList.remove('hidden');
   setStatus('');
+  syncNhapDateUi();
   loadNhapView();
 }
 
@@ -1245,16 +1244,42 @@ if ($('nhap-trigger')) $('nhap-trigger').addEventListener('click', () => {
 });
 if ($('nhap-back-button')) $('nhap-back-button').addEventListener('click', closeNhapPanel);
 if ($('nhap-refresh-button')) $('nhap-refresh-button').addEventListener('click', loadNhapView);
+function syncNhapDateUi() {
+  const wrap = $('nhap-date-wrap');
+  const inp = $('nhap-date');
+  const clr = $('nhap-date-clear');
+  const hasVal = Boolean(inp && inp.value);
+  if (wrap) wrap.classList.toggle('has-value', hasVal);
+  if (clr) clr.classList.toggle('hidden', !hasVal);
+}
 if ($('nhap-tab-list')) $('nhap-tab-list').addEventListener('click', () => {
   nhapMode = 'list';
   $('nhap-tab-list').classList.add('active');
-  if ($('nhap-tab-total')) $('nhap-tab-total').classList.remove('active');
+  $('nhap-tab-list').setAttribute('aria-selected', 'true');
+  if ($('nhap-tab-total')) {
+    $('nhap-tab-total').classList.remove('active');
+    $('nhap-tab-total').setAttribute('aria-selected', 'false');
+  }
   loadNhapView();
 });
 if ($('nhap-tab-total')) $('nhap-tab-total').addEventListener('click', () => {
   nhapMode = 'total';
   $('nhap-tab-total').classList.add('active');
-  if ($('nhap-tab-list')) $('nhap-tab-list').classList.remove('active');
+  $('nhap-tab-total').setAttribute('aria-selected', 'true');
+  if ($('nhap-tab-list')) {
+    $('nhap-tab-list').classList.remove('active');
+    $('nhap-tab-list').setAttribute('aria-selected', 'false');
+  }
+  loadNhapView();
+});
+if ($('nhap-search-form')) $('nhap-search-form').addEventListener('submit', event => {
+  event.preventDefault();
+  clearTimeout(nhapSearchTimer);
+  loadNhapView();
+});
+if ($('nhap-date-clear')) $('nhap-date-clear').addEventListener('click', () => {
+  if ($('nhap-date')) $('nhap-date').value = '';
+  syncNhapDateUi();
   loadNhapView();
 });
 if ($('nhap-search')) $('nhap-search').addEventListener('input', () => {
@@ -1265,7 +1290,7 @@ if ($('nhap-search-clear')) $('nhap-search-clear').addEventListener('click', () 
   if ($('nhap-search')) $('nhap-search').value = '';
   loadNhapView();
 });
-if ($('nhap-date')) $('nhap-date').addEventListener('change', loadNhapView);
+if ($('nhap-date')) $('nhap-date').addEventListener('change', () => { syncNhapDateUi(); loadNhapView(); });
 if ($('nhap-import-btn') && $('nhap-import-file')) {
   $('nhap-import-btn').addEventListener('click', () => $('nhap-import-file').click());
   $('nhap-import-file').addEventListener('change', async event => {
