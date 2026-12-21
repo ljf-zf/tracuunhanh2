@@ -6,7 +6,7 @@ const SAPO_RETRY_ATTEMPTS = 3;
 const MAX_PAGES_DEFAULT = 45;
 const MAX_PAGES_HARD_LIMIT = 45;
 const CACHE_SECONDS_DEFAULT = 10;
-const WORKER_VERSION = '2.6.3';
+const WORKER_VERSION = '2.6.4';
 const AGENT_FRESH_MS = 90000;
 const AGENT_ACK_TIMEOUT_MS = 4500;
 const COMPLETED_JOB_TTL_MS = 5 * 60 * 1000;
@@ -545,7 +545,7 @@ async function fetchLateOrders(request, env) {
 
   let auth;
   try {
-    auth = await loadSapoConfig(env);
+    auth = await getSapoConfig(env);
   } catch (err) {
     return json({ ok: false, error: err?.message || 'Chưa cấu hình xác thực Sapo.' }, 503);
   }
@@ -561,7 +561,7 @@ async function fetchLateOrders(request, env) {
   try {
     for (let page = 1; page <= MAX_PAGES; page++) {
       const payload = await fetchOrdersPage(auth, env, page, 'hot', request.signal);
-      const rawOrders = extractOrders(payload);
+      const rawOrders = Array.isArray(payload?.orders) ? payload.orders : [];
       pagesChecked++;
       totalChecked += rawOrders.length;
       for (const raw of rawOrders) {
@@ -575,7 +575,7 @@ async function fetchLateOrders(request, env) {
           lateMap.set(key, { ...order, daysLate });
         }
       }
-      if (rawOrders.length < 100) break;
+      if (rawOrders.length < 100 || (payload?.total > 0 && totalChecked >= payload.total)) break;
     }
   } catch (err) {
     return json({ ok: false, error: err?.message || 'Không tải được danh sách đơn trễ từ Sapo.' }, 502);
