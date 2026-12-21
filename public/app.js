@@ -965,7 +965,7 @@ async function loadLateOrders(options = {}) {
   if (lateOrdersLoading) return;
   lateOrdersLoading = true;
   const refreshBtn = $('late-refresh-button');
-  if (refreshBtn && !silent) { refreshBtn.disabled = true; refreshBtn.textContent = 'Đang tải…'; }
+  if (refreshBtn && !silent) { refreshBtn.disabled = true; refreshBtn.classList.add('loading'); }
   if (!silent && $('late-subtitle')) $('late-subtitle').textContent = 'Đang quét đơn trễ trên Sapo…';
   try {
     const res = await fetch(`/api/late-orders?days=3${force ? '&refresh=1' : ''}`, { cache: 'no-store' });
@@ -973,7 +973,7 @@ async function loadLateOrders(options = {}) {
     if (!res.ok || !data.ok) throw new Error(data.error || 'Không tải được danh sách đơn trễ.');
     lateOrdersData = Array.isArray(data.orders) ? data.orders : [];
     lateOrdersLoadedOnce = true;
-    lateMetaText = `Đơn tạo từ ${data.cutoffDate || ''} trở về trước · Đã quét ${Number(data.totalChecked) || 0} đơn`;
+    lateMetaText = `Đã quét ${Number(data.totalChecked) || 0} đơn`;
     updateLateTriggerUi(lateOrdersData.length);
     if ($('late-subtitle')) $('late-subtitle').textContent = `${lateOrdersData.length} đơn trễ · ${lateMetaText}`;
     if (!silent) {
@@ -987,7 +987,7 @@ async function loadLateOrders(options = {}) {
     }
   } finally {
     lateOrdersLoading = false;
-    if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = 'Làm mới'; }
+    if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.classList.remove('loading'); }
   }
 }
 

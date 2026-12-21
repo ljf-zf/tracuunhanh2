@@ -12,7 +12,7 @@
 <body>
   <main class="app-shell">
     <header class="topbar">
-      <button id="late-orders-trigger" type="button" class="late-trigger-btn" aria-label="Xem danh sách đơn trễ"><span class="late-dot" aria-hidden="true"></span><span>Đơn trễ</span><span id="late-trigger-count" class="late-trigger-count hidden">0</span></button>
+      <button id="late-orders-trigger" type="button" class="late-trigger-btn calm" aria-label="Xem danh sách đơn trễ"><span>Đơn trễ</span><span id="late-trigger-count" class="late-trigger-count hidden">0</span></button>
       <div id="printer-status" class="printer-status" role="status" aria-label="Trạng thái kết nối"><span class="printer-dot printer-agent-dot" title="Máy in"></span><span class="printer-dot printer-bridge-dot" title="Sapo Bridge"></span><span class="printer-dot printer-ascam-dot" title="ASCAM"></span></div>
     </header>
     <section id="search-panel" class="hidden">
@@ -58,12 +58,12 @@
     </section>
     <section id="late-orders-panel" class="late-orders-panel hidden" aria-live="polite">
       <div class="late-toolbar">
-        <button id="late-back-button" type="button" class="late-back-btn" aria-label="Quay lại tra cứu">Quay lại</button>
+        <button id="late-back-button" type="button" class="late-back-btn late-icon-btn" aria-label="Quay lại tra cứu" title="Quay lại"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
         <div class="late-title-wrap">
-          <h2></h2>
+          <h2>Đơn trễ ≥ 3 ngày</h2>
           <p id="late-subtitle" class="muted">Đang tải danh sách đơn trễ…</p>
         </div>
-        <button id="late-refresh-button" type="button" class="late-refresh-btn" aria-label="Làm mới đơn trễ">Làm mới</button>
+        <button id="late-refresh-button" type="button" class="late-refresh-btn late-icon-btn" aria-label="Làm mới đơn trễ" title="Làm mới"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
       </div>
       <div id="late-filter-bar" class="late-filter-bar" role="tablist" aria-label="Lọc đơn trễ">
         <button type="button" class="late-filter-pill active" data-late-filter="all">Tất cả <span id="late-count-all">0</span></button>
