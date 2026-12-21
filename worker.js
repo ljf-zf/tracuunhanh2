@@ -2178,13 +2178,18 @@ async function sendZaloMessage(env, chatId, text) {
   if (remaining) chunks.push(remaining);
 
   for (const part of chunks) {
-    try {
-      await fetch(`https://bot-api.zaloplatforms.com/bot${token}/sendMessage`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ chat_id: String(chatId), text: part })
-      });
-    } catch (_) {}
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const res = await fetch(`https://bot-api.zaloplatforms.com/bot${token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ chat_id: String(chatId), text: part }),
+          signal: AbortSignal.timeout(12000)
+        });
+        if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) break;
+      } catch (_) {}
+      if (attempt < 2) await nhapSleep(800);
+    }
   }
 }
 
@@ -2192,10 +2197,11 @@ async function ocrReceiptWithGemini(env, imageUrl) {
   const apiKey = String(env.GEMINI_API_KEY || '').trim();
   if (!apiKey) throw new Error('Thiếu GEMINI_API_KEY trong Cloudflare Secrets.');
 
-  const imgRes = await fetch(imageUrl);
+  const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(15000) });
   if (!imgRes.ok) throw new Error(`Không tải được ảnh (${imgRes.status}).`);
   const contentType = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   const buf = await imgRes.arrayBuffer();
+  if (!buf || buf.byteLength < 100) throw new Error('Ảnh tải về bị rỗng hoặc lỗi.');
   const head = new Uint8Array(buf.slice(0, 12));
   let mimeType = contentType.startsWith('image/') ? contentType : '';
   if (head[0] === 0xFF && head[1] === 0xD8 && head[2] === 0xFF) mimeType = 'image/jpeg';
@@ -2222,11 +2228,19 @@ async function ocrReceiptWithGemini(env, imageUrl) {
 
   let lastErr = '';
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body
-    });
+    let res;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+        signal: AbortSignal.timeout(25000)
+      });
+    } catch (netErr) {
+      lastErr = `Lỗi mạng gọi Gemini: ${String(netErr.message || netErr)}`;
+      if (attempt < 3) { await nhapSleep(attempt * 2000); continue; }
+      break;
+    }
     if (res.ok) {
       const data = await res.json();
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
@@ -2267,7 +2281,7 @@ async function ocrReceiptWithGemini(env, imageUrl) {
       try { errDetail = (await res.text()).slice(0, 160); } catch {}
     }
     lastErr = `Gemini HTTP ${res.status}${errDetail ? `: ${errDetail}` : ''} (${mimeType}, ${buf.byteLength}B)`;
-    if ((res.status === 503 || res.status === 429) && attempt < 3) {
+    if ((res.status === 429 || res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) && attempt < 3) {
       await nhapSleep(attempt * 2000);
       continue;
     }
@@ -2529,9 +2543,22 @@ async function handleZaloWebhook(request, env, ctx) {
   }
 
   const work = (async () => {
+    const eventName = String(payload.event_name || payload.event || '').trim();
     const msg = payload.message || payload.data || payload;
     const chatId = msg?.chat?.id || msg?.from?.id || payload?.chat?.id || '';
     if (!chatId) return;
+
+    const msgId = String(msg?.message_id || msg?.id || payload?.message_id || '').trim();
+    if (msgId) {
+      const seen = await nhapDoCall(env, '/seen-msg', 'POST', { msg_id: msgId });
+      if (seen.data?.duplicate) return;
+    }
+
+    const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+    if (eventName === 'message.text.received' || (text && eventName !== 'message.image.received')) {
+      if (text) await handleZaloTextCommand(env, chatId, text);
+      return;
+    }
 
     const imageUrl = nhapExtractImageUrl(msg);
     if (imageUrl) {
@@ -2539,7 +2566,6 @@ async function handleZaloWebhook(request, env, ctx) {
       return;
     }
 
-    const text = msg.text || '';
     if (text) await handleZaloTextCommand(env, chatId, text);
   })();
 
@@ -2650,6 +2676,10 @@ export class NhapHangStore {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         chat_id TEXT NOT NULL,
         payload_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS seen_msgs (
+        msg_id TEXT PRIMARY KEY,
         created_at INTEGER NOT NULL
       );
     `);
@@ -2957,9 +2987,23 @@ export class NhapHangStore {
       return json({ ok: false, error: 'Chế độ xoá không hợp lệ.' }, 400);
     }
 
+    if (request.method === 'POST' && p === '/seen-msg') {
+      const body = await request.json();
+      const msgId = String(body.msg_id || '').trim();
+      if (!msgId) return json({ ok: true, duplicate: false });
+      const nowSec = Math.floor(Date.now() / 1000);
+      this.sql.exec('DELETE FROM seen_msgs WHERE created_at < ?', nowSec - 86400);
+      const exists = this.sql.exec('SELECT msg_id FROM seen_msgs WHERE msg_id = ?', msgId).toArray()[0];
+      if (exists) return json({ ok: true, duplicate: true });
+      this.sql.exec('INSERT INTO seen_msgs (msg_id, created_at) VALUES (?, ?)', msgId, nowSec);
+      return json({ ok: true, duplicate: false });
+    }
+
     if (request.method === 'POST' && p === '/recent-image') {
       const body = await request.json();
       const nowSec = Math.floor(Date.now() / 1000);
+      this.sql.exec('DELETE FROM recent_images WHERE created_at < ?', nowSec - 86400);
+      this.sql.exec('DELETE FROM recent_batches WHERE created_at < ?', nowSec - 86400);
       this.sql.exec(
         'INSERT INTO recent_images (chat_id, image_url, status, created_at) VALUES (?, ?, ?, ?)',
         String(body.chat_id || ''), String(body.image_url || ''), 'pending', nowSec
