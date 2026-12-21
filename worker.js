@@ -2087,6 +2087,11 @@ Hãy nhận diện loại phiếu và CHỈ trích xuất đúng các trường 
    - so_phieu: ""
    - Với mỗi dòng hàng: ten_hang = cột "Mã", dvt = "", so_luong = cột "SL", cai_thung = 0, so_thung = 0
 
+5. Mẫu Paragon ("BIÊN NHẬN GIAO HÀNG"):
+   - ngay: DD/MM/YYYY
+   - so_phieu: giá trị sau "Số phiếu:" (vd: BN347344)
+   - Với mỗi dòng hàng: ten_hang = cột "Tên, nhãn hiệu, quy cách", dvt = cột "ĐVT", so_luong = cột "SL", cai_thung = 0, so_thung = 0
+
 Chỉ trả về JSON hợp lệ theo đúng cấu trúc sau (không kèm markdown):
 {"so_phieu":"","ngay":"DD/MM/YYYY","items":[{"ten_hang":"","dvt":"","cai_thung":0,"so_thung":0,"so_luong":0}]}`;
 
@@ -2279,6 +2284,9 @@ async function nhapProcessImageAndEnqueue(env, chatId, imageUrl, existingImageId
     const ocr = await ocrReceiptWithGemini(env, imageUrl);
     if (!ocr.items.length) {
       await nhapDoCall(env, '/mark-image', 'POST', { id: imageId, status: 'empty', so_phieu: ocr.so_phieu || '' });
+      if (!existingImageId) {
+        await sendZaloMessage(env, chatId, 'Chưa đọc được dòng hàng nào từ ảnh này. Gõ "kiem tra lai" để thử lại.');
+      }
       return { ok: false, reason: 'Không đọc được dòng hàng nào.' };
     }
     const saveRes = await nhapDoCall(env, '/save', 'POST', ocr);
@@ -2298,8 +2306,12 @@ async function nhapProcessImageAndEnqueue(env, chatId, imageUrl, existingImageId
     });
     return { ok: true, duplicate: Boolean(saved.duplicate), so_phieu: saved.so_phieu || '' };
   } catch (err) {
-    await nhapDoCall(env, '/mark-image', 'POST', { id: imageId, status: 'error', error: String(err.message || err) });
-    return { ok: false, reason: String(err.message || err) };
+    const errMsg = String(err.message || err);
+    await nhapDoCall(env, '/mark-image', 'POST', { id: imageId, status: 'error', error: errMsg });
+    if (!existingImageId) {
+      await sendZaloMessage(env, chatId, `Lỗi đọc ảnh: ${errMsg}`);
+    }
+    return { ok: false, reason: errMsg };
   }
 }
 
@@ -2457,6 +2469,29 @@ async function handleZaloTextCommand(env, chatId, rawText) {
   await sendZaloMessage(env, chatId, out.join('\n'));
 }
 
+function nhapExtractImageUrl(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      const found = nhapExtractImageUrl(item);
+      if (found) return found;
+    }
+    return '';
+  }
+  const keys = ['photo_url', 'url', 'image_url', 'thumb', 'href'];
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === 'string' && val.startsWith('http')) return val;
+  }
+  for (const v of Object.values(obj)) {
+    if (v && typeof v === 'object') {
+      const found = nhapExtractImageUrl(v);
+      if (found) return found;
+    }
+  }
+  return '';
+}
+
 async function deriveZaloWebhookSecret(env) {
   const token = String(env.ZALO_BOT_TOKEN || '').trim();
   if (!token) return '';
@@ -2480,29 +2515,18 @@ async function handleZaloWebhook(request, env, ctx) {
   }
 
   const work = (async () => {
-    const eventName = String(payload.event_name || '').trim();
-    const msg = payload.message || payload.data || {};
+    const msg = payload.message || payload.data || payload;
     const chatId = msg?.chat?.id || msg?.from?.id || payload?.chat?.id || '';
     if (!chatId) return;
 
-    if (eventName === 'message.image.received') {
-      const imageUrl =
-        msg.photo_url ||
-        msg.image_url ||
-        msg?.photo?.[0]?.url ||
-        msg?.attachments?.[0]?.payload?.url ||
-        msg?.attachments?.[0]?.url ||
-        '';
-      if (imageUrl) {
-        await nhapProcessImageAndEnqueue(env, chatId, imageUrl);
-      }
+    const imageUrl = nhapExtractImageUrl(msg);
+    if (imageUrl) {
+      await nhapProcessImageAndEnqueue(env, chatId, imageUrl);
       return;
     }
 
-    if (eventName === 'message.text.received') {
-      const text = msg.text || '';
-      if (text) await handleZaloTextCommand(env, chatId, text);
-    }
+    const text = msg.text || '';
+    if (text) await handleZaloTextCommand(env, chatId, text);
   })();
 
   if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(work);
