@@ -12,7 +12,10 @@
 <body>
   <main class="app-shell">
     <header class="topbar">
-      <button id="late-orders-trigger" type="button" class="late-trigger-btn calm" aria-label="Xem danh sách đơn trễ"><span>Đơn trễ</span><span id="late-trigger-count" class="late-trigger-count hidden">0</span></button>
+      <div class="topbar-left">
+        <button id="late-orders-trigger" type="button" class="late-trigger-btn calm" aria-label="Xem danh sách đơn trễ"><span>Đơn trễ</span><span id="late-trigger-count" class="late-trigger-count hidden">0</span></button>
+        <button id="soon-orders-trigger" type="button" class="soon-trigger-btn calm" aria-label="Xem danh sách đơn sắp trễ"><span>Sắp trễ</span><span id="soon-trigger-count" class="soon-trigger-count hidden">0</span></button>
+      </div>
       <button id="nhap-trigger" type="button" class="nhap-trigger-btn" aria-label="Mở sổ nhập hàng"><span>Nhập hàng</span><span id="nhap-trigger-count" class="nhap-trigger-count hidden">0</span></button>
       <div id="printer-status" class="printer-status" role="status" aria-label="Trạng thái kết nối"><span class="printer-dot printer-agent-dot shape-circle" title="Máy in (tròn)"></span><span class="printer-dot printer-bridge-dot shape-square" title="Sapo Bridge (vuông)"></span><span class="printer-dot printer-ascam-dot shape-diamond" title="ASCAM (thoi)"></span><span class="printer-dot printer-zalo-dot shape-triangle" title="Zalo Bot (tam giác)"></span></div>
     </header>
@@ -61,8 +64,8 @@
       <div class="late-toolbar">
         <button id="late-back-button" type="button" class="late-back-btn late-icon-btn" aria-label="Quay lại tra cứu" title="Quay lại"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
         <div class="late-title-wrap">
-          <h2>Đơn trễ ≥ 3 ngày</h2>
-          <p id="late-subtitle" class="muted">Đang tải danh sách đơn trễ…</p>
+          <div id="late-date-summary" class="late-date-summary">Đang tải…</div>
+          <p id="late-subtitle" class="muted">Đang quét đơn trên Sapo…</p>
         </div>
         <button id="late-refresh-button" type="button" class="late-refresh-btn late-icon-btn" aria-label="Làm mới đơn trễ" title="Làm mới"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
       </div>

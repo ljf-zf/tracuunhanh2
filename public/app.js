@@ -870,6 +870,65 @@ $('results').addEventListener('click', event => {
 });
 
 let lateOrdersData = [];
+let soonOrdersData = [];
+let lateViewMode = 'late'; // 'late' | 'soon'
+
+function getActiveLateList() {
+  return lateViewMode === 'soon' ? soonOrdersData : lateOrdersData;
+}
+
+function getVnShortDate(ts) {
+  const d = parseClientDate(ts);
+  if (!d) return '';
+  const parts = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  }).formatToParts(d);
+  const g = t => parts.find(p => p.type === t)?.value || '';
+  return { label: `${g('day')}/${g('month')}`, sortKey: Number(`${g('year')}${g('month')}${g('day')}`) };
+}
+
+function renderLateDateSummary(orders) {
+  const el = $('late-date-summary');
+  if (!el) return;
+  const list = Array.isArray(orders) ? orders : [];
+  if (!list.length) {
+    el.innerHTML = `<span class="ld-empty">${lateViewMode === 'soon' ? 'Không có đơn sắp trễ' : 'Không có đơn trễ'}</span>`;
+    return;
+  }
+  const byDay = new Map();
+  for (const o of list) {
+    const info = getVnShortDate(o.createdTs);
+    if (!info || !info.label) continue;
+    if (!byDay.has(info.sortKey)) byDay.set(info.sortKey, { label: info.label, count: 0 });
+    byDay.get(info.sortKey).count++;
+  }
+  const sorted = [...byDay.entries()].sort((a, b) => b[0] - a[0]).map(e => e[1]);
+  el.innerHTML = sorted.map(d =>
+    `<span class="late-date-item"><span class="ld-day">${escapeHtml(d.label)}:</span><span class="ld-cnt">${d.count}</span></span>`
+  ).join('<span class="ld-sep">|</span>');
+}
+
+function updateSoonTriggerUi(count) {
+  const btn = $('soon-orders-trigger');
+  const countEl = $('soon-trigger-count');
+  if (!btn || !countEl) return;
+  const n = Math.max(0, Number(count) || 0);
+  countEl.textContent = String(n);
+  countEl.classList.remove('hidden');
+  btn.classList.toggle('calm', n === 0);
+}
+
+function updateLatePanelThemeAndSubtitle() {
+  const panel = $('late-orders-panel');
+  if (panel) panel.classList.toggle('soon-mode', lateViewMode === 'soon');
+  const activeList = getActiveLateList();
+  renderLateDateSummary(activeList);
+  const label = lateViewMode === 'soon' ? 'đơn sắp trễ' : 'đơn trễ';
+  if ($('late-subtitle')) $('late-subtitle').textContent = `${activeList.length} ${label} · ${lateMetaText}`;
+}
 let lateOrdersFilter = 'all';
 let lateOrdersLoading = false;
 let lateOrdersLoadedOnce = false;
@@ -891,10 +950,11 @@ function updateLateTriggerUi(count) {
 }
 
 function updateLateFilterCounts() {
-  const total = lateOrdersData.length;
+  const activeList = getActiveLateList();
+  const total = activeList.length;
   let packed = 0;
   let unpacked = 0;
-  for (const order of lateOrdersData) {
+  for (const order of activeList) {
     const st = getOrderPackState(order);
     if (st === 'packed') packed++;
     else unpacked++;
@@ -907,15 +967,18 @@ function updateLateFilterCounts() {
 function renderLateOrders() {
   const container = $('late-results');
   if (!container) return;
+  const activeList = getActiveLateList();
   updateLateFilterCounts();
-  const filtered = lateOrdersData.filter(order => {
+  const filtered = activeList.filter(order => {
     if (lateOrdersFilter === 'all') return true;
     const st = getOrderPackState(order);
     if (lateOrdersFilter === 'packed') return st === 'packed';
     return st !== 'packed';
   });
+  const emptyTitle = lateViewMode === 'soon' ? 'Không có đơn sắp trễ' : 'Không có đơn trễ';
+  const emptyDesc = lateViewMode === 'soon' ? 'Tuyệt vời! Không còn đơn chờ lấy nào ở mốc 2 ngày.' : 'Tuyệt vời! Không còn đơn chờ lấy nào trễ từ 3 ngày trở lên.';
   if (!filtered.length) {
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">✓</div><strong>${lateOrdersData.length ? 'Không có đơn nào trong bộ lọc này' : 'Không có đơn trễ'}</strong><br>${lateOrdersData.length ? 'Chuyển sang bộ lọc khác để xem tất cả đơn trễ.' : 'Tuyệt vời! Không còn đơn chờ lấy nào trễ từ 3 ngày trở lên.'}</div>`;
+    container.innerHTML = `<div class="empty-state"><div class="empty-icon">✓</div><strong>${activeList.length ? 'Không có đơn nào trong bộ lọc này' : emptyTitle}</strong><br>${activeList.length ? 'Chuyển sang bộ lọc khác để xem tất cả.' : emptyDesc}</div>`;
     return;
   }
   container.innerHTML = filtered.map(order => buildOrderCardHtml(order, { showDaysLate: true })).join('');
@@ -975,17 +1038,20 @@ async function loadLateOrders(options = {}) {
   if (refreshBtn && !silent) { refreshBtn.disabled = true; refreshBtn.classList.add('loading'); }
   if (!silent && $('late-subtitle')) $('late-subtitle').textContent = 'Đang quét đơn trễ trên Sapo…';
   try {
-    const res = await fetch(`/api/late-orders?days=3${force ? '&refresh=1' : ''}`, { cache: 'no-store' });
+    const res = await fetch(`/api/late-orders?days=2${force ? '&refresh=1' : ''}`, { cache: 'no-store' });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || 'Không tải được danh sách đơn trễ.');
-    lateOrdersData = Array.isArray(data.orders) ? data.orders : [];
+    const allOrders = Array.isArray(data.orders) ? data.orders : [];
+    lateOrdersData = allOrders.filter(o => Number(o.daysLate) >= 3);
+    soonOrdersData = allOrders.filter(o => Number(o.daysLate) === 2);
     lateOrdersLoadedOnce = true;
     lateMetaText = `Đã quét ${Number(data.totalChecked) || 0} đơn`;
     updateLateTriggerUi(lateOrdersData.length);
-    if ($('late-subtitle')) $('late-subtitle').textContent = `${lateOrdersData.length} đơn trễ · ${lateMetaText}`;
+    updateSoonTriggerUi(soonOrdersData.length);
+    updateLatePanelThemeAndSubtitle();
     if (!silent) {
       renderLateOrders();
-      checkAscamForLateOrders(lateOrdersData);
+      checkAscamForLateOrders(getActiveLateList());
     }
   } catch (error) {
     if (!silent && $('late-subtitle')) $('late-subtitle').textContent = error.message || 'Lỗi tải đơn trễ.';
@@ -998,17 +1064,18 @@ async function loadLateOrders(options = {}) {
   }
 }
 
-function openLateOrdersPanel() {
+function openLateOrdersPanel(mode = 'late') {
   const latePanel = $('late-orders-panel');
   if (!latePanel) return;
+  lateViewMode = mode === 'soon' ? 'soon' : 'late';
   searchPanel.classList.add('hidden');
   if ($('nhap-panel')) $('nhap-panel').classList.add('hidden');
   latePanel.classList.remove('hidden');
   setStatus('');
+  updateLatePanelThemeAndSubtitle();
   if (lateOrdersLoadedOnce) {
-    if ($('late-subtitle')) $('late-subtitle').textContent = `${lateOrdersData.length} đơn trễ · ${lateMetaText}`;
     renderLateOrders();
-    checkAscamForLateOrders(lateOrdersData);
+    checkAscamForLateOrders(getActiveLateList());
   } else {
     loadLateOrders({ force: false, silent: false });
   }
@@ -1022,8 +1089,13 @@ function closeLateOrdersPanel() {
 
 if ($('late-orders-trigger')) $('late-orders-trigger').addEventListener('click', () => {
   const latePanel = $('late-orders-panel');
-  if (latePanel && !latePanel.classList.contains('hidden')) closeLateOrdersPanel();
-  else openLateOrdersPanel();
+  if (latePanel && !latePanel.classList.contains('hidden') && lateViewMode === 'late') closeLateOrdersPanel();
+  else openLateOrdersPanel('late');
+});
+if ($('soon-orders-trigger')) $('soon-orders-trigger').addEventListener('click', () => {
+  const latePanel = $('late-orders-panel');
+  if (latePanel && !latePanel.classList.contains('hidden') && lateViewMode === 'soon') closeLateOrdersPanel();
+  else openLateOrdersPanel('soon');
 });
 if ($('late-back-button')) $('late-back-button').addEventListener('click', closeLateOrdersPanel);
 if ($('late-refresh-button')) $('late-refresh-button').addEventListener('click', () => loadLateOrders({ force: true, silent: false }));
