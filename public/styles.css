@@ -701,3 +701,128 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
 .late-orders-panel.soon-mode .late-filter-pill.active{color:#b45309}
 .late-orders-panel.soon-mode .late-filter-pill.active span{background:#fef3c7;color:#b45309}
 .late-orders-panel.soon-mode .late-badge{background:#fef3c7;color:#b45309}
+
+/* === v12: Unified Flat Pill Style (matching Nhập hàng) + Subtle Drop-Down Transitions === */
+.late-trigger-btn,
+.soon-trigger-btn,
+.nhap-trigger-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  height:36px;
+  padding:0 11px;
+  border-radius:12px;
+  font-size:13px;
+  font-weight:750;
+  line-height:1;
+  cursor:pointer;
+  white-space:nowrap;
+  box-sizing:border-box;
+  flex-shrink:0;
+  animation:none !important;
+  box-shadow:none !important;
+  transition:transform .12s ease,background-color .15s ease,border-color .15s ease;
+}
+.late-trigger-btn:active,
+.soon-trigger-btn:active,
+.nhap-trigger-btn:active{transform:scale(.96)}
+
+/* Đơn trễ (pale red flat pill) */
+.late-trigger-btn,
+.late-trigger-btn.calm{
+  background:#fef2f2;
+  border:1px solid #fecaca;
+  color:#991b1b;
+}
+.late-trigger-count{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-width:20px;
+  height:20px;
+  padding:0 6px;
+  border-radius:99px;
+  background:#dc2626;
+  color:#fff;
+  font-size:11px;
+  font-weight:850;
+  line-height:1;
+}
+.late-trigger-btn.calm .late-trigger-count{background:#9ca3af;color:#fff}
+
+/* Sắp trễ (pale amber flat pill) */
+.soon-trigger-btn,
+.soon-trigger-btn.calm{
+  background:#fffbeb;
+  border:1px solid #fde68a;
+  color:#92400e;
+}
+.soon-trigger-count{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-width:20px;
+  height:20px;
+  padding:0 6px;
+  border-radius:99px;
+  background:#d97706;
+  color:#fff;
+  font-size:11px;
+  font-weight:850;
+  line-height:1;
+}
+.soon-trigger-btn.calm .soon-trigger-count{background:#9ca3af;color:#fff}
+
+/* Nhập hàng (pale green flat pill) */
+.nhap-trigger-btn{
+  background:#eef7f0;
+  border:1px solid #c9e2d0;
+  color:#14532d;
+}
+.nhap-trigger-count{
+  min-width:20px;
+  height:20px;
+  padding:0 6px;
+  border-radius:99px;
+  background:#166534;
+  color:#fff;
+  font-size:11px;
+  font-weight:850;
+  line-height:1;
+}
+
+@media(max-width:519px){
+  .late-trigger-btn,.soon-trigger-btn,.nhap-trigger-btn{
+    height:34px;
+    padding:0 8px;
+    font-size:11.5px;
+    gap:4px;
+    border-radius:11px;
+  }
+  .late-trigger-count,.soon-trigger-count,.nhap-trigger-count{
+    min-width:18px;
+    height:18px;
+    padding:0 4.5px;
+    font-size:10.5px;
+  }
+}
+
+/* Subtle top-down sheet animation (GPU-only transform + opacity) */
+@keyframes sheetDropIn{
+  from{opacity:.4;transform:translateY(-10px)}
+  to{opacity:1;transform:translateY(0)}
+}
+@keyframes panelFadeIn{
+  from{opacity:.55}
+  to{opacity:1}
+}
+.panel-drop-in{
+  animation:sheetDropIn 200ms cubic-bezier(.22,1,.36,1) both;
+  will-change:transform,opacity;
+}
+.panel-fade-in{
+  animation:panelFadeIn 140ms ease-out both;
+}
+@media(prefers-reduced-motion:reduce){
+  .panel-drop-in,.panel-fade-in{animation:none !important}
+}

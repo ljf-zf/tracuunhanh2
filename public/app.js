@@ -1064,6 +1064,13 @@ async function loadLateOrders(options = {}) {
   }
 }
 
+function triggerPanelAnim(el, cls = 'panel-drop-in') {
+  if (!el) return;
+  el.classList.remove('panel-drop-in', 'panel-fade-in');
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
 function openLateOrdersPanel(mode = 'late') {
   const latePanel = $('late-orders-panel');
   if (!latePanel) return;
@@ -1071,6 +1078,7 @@ function openLateOrdersPanel(mode = 'late') {
   searchPanel.classList.add('hidden');
   if ($('nhap-panel')) $('nhap-panel').classList.add('hidden');
   latePanel.classList.remove('hidden');
+  triggerPanelAnim(latePanel, 'panel-drop-in');
   setStatus('');
   updateLatePanelThemeAndSubtitle();
   if (lateOrdersLoadedOnce) {
@@ -1085,6 +1093,7 @@ function closeLateOrdersPanel() {
   const latePanel = $('late-orders-panel');
   if (latePanel) latePanel.classList.add('hidden');
   searchPanel.classList.remove('hidden');
+  triggerPanelAnim(searchPanel, 'panel-fade-in');
 }
 
 if ($('late-orders-trigger')) $('late-orders-trigger').addEventListener('click', () => {
@@ -1333,6 +1342,7 @@ function openNhapPanel(opts = {}) {
   searchPanel.classList.add('hidden');
   if ($('late-orders-panel')) $('late-orders-panel').classList.add('hidden');
   panel.classList.remove('hidden');
+  triggerPanelAnim(panel, 'panel-drop-in');
   setStatus('');
   syncNhapDateUi();
   loadNhapView({ autoFocusOnEmpty: Boolean(opts.fromSku) });
@@ -1345,8 +1355,10 @@ function closeNhapPanel() {
   if (nhapReturnPanel === 'late' && latePanel) {
     latePanel.classList.remove('hidden');
     searchPanel.classList.add('hidden');
+    triggerPanelAnim(latePanel, 'panel-fade-in');
   } else {
     searchPanel.classList.remove('hidden');
+    triggerPanelAnim(searchPanel, 'panel-fade-in');
   }
   nhapReturnPanel = 'search';
 }
