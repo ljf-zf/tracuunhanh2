@@ -79,7 +79,7 @@ function buildOrderCardHtml(order, opts = {}) {
   const statusClass = order.statusKey === 'cancelled' ? 'cancelled' : order.statusKey === 'delivered' ? 'delivered' : order.statusKey === 'shipping' ? 'shipping' : 'other';
   const daysLateBadge = opts.showDaysLate && Number(order.daysLate) > 0 ? `<span class="late-badge">Trễ ${Number(order.daysLate)} ngày</span>` : '';
   const items = order.items && order.items.length
-    ? order.items.map(item => `<div class="product-row"><div class="product-main"><div class="sku-line"><span class="product-sku">${item.sku ? escapeHtml(item.sku) : 'Chưa có SKU'}</span><span class="qty">× ${Number(item.quantity) || 0}</span></div><div class="product-name">${escapeHtml(item.name)}${item.variant ? ` · ${escapeHtml(item.variant)}` : ''}</div></div></div>`).join('')
+    ? order.items.map(item => `<div class="product-row"><div class="product-main"><div class="sku-line"><span class="sku-name-group"><span class="product-sku">${item.sku ? escapeHtml(item.sku) : 'Chưa có SKU'}</span>${item.sku ? `<button type="button" class="sku-nhap-btn" data-nhap-sku="${escapeHtml(item.sku)}" aria-label="Tìm ${escapeHtml(item.sku)} trong Nhập hàng" title="Tìm trong Nhập hàng"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg></button>` : ''}</span><span class="qty">× ${Number(item.quantity) || 0}</span></div><div class="product-name">${escapeHtml(item.name)}${item.variant ? ` · ${escapeHtml(item.variant)}` : ''}</div></div></div>`).join('')
     : `<div class="empty-products">API chưa trả về chi tiết sản phẩm cho đơn này.</div>`;
   const cachedPack = ascamStatusCache.get(`${order.trackingCode || ''}|${order.code || ''}`);
   const packState = cachedPack && cachedPack.info ? cachedPack.info.state : '';
@@ -1057,6 +1057,36 @@ if ($('late-results')) {
 let nhapMode = 'list'; // 'list' | 'total'
 let nhapSearchTimer = null;
 let nhapLoading = false;
+let nhapReturnPanel = 'search'; // 'search' | 'late'
+
+function nhapMoveCaretToEnd() {
+  const inp = $('nhap-search');
+  if (!inp) return;
+  const len = inp.value.length;
+  try { inp.setSelectionRange(len, len); } catch (_) {}
+}
+
+function openNhapWithSku(sku) {
+  const cleanSku = String(sku || '').trim();
+  if (!cleanSku) return;
+  const latePanel = $('late-orders-panel');
+  nhapReturnPanel = (latePanel && !latePanel.classList.contains('hidden')) ? 'late' : 'search';
+  const searchInput = $('nhap-search');
+  const dateInput = $('nhap-date');
+  if (searchInput) searchInput.value = cleanSku;
+  if (dateInput) dateInput.value = '';
+  nhapMode = 'list';
+  if ($('nhap-tab-list')) {
+    $('nhap-tab-list').classList.add('active');
+    $('nhap-tab-list').setAttribute('aria-selected', 'true');
+  }
+  if ($('nhap-tab-total')) {
+    $('nhap-tab-total').classList.remove('active');
+    $('nhap-tab-total').setAttribute('aria-selected', 'false');
+  }
+  clearTimeout(nhapSearchTimer);
+  openNhapPanel({ fromSku: true });
+}
 
 function nhapDateInputToVN(val) {
   const m = String(val || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -1168,7 +1198,7 @@ function renderNhapTotal(items) {
   box.innerHTML = `<article class="nhap-card"><div class="nhap-card-items">${rows}</div></article>`;
 }
 
-async function loadNhapView() {
+async function loadNhapView(opts = {}) {
   if (nhapLoading) return;
   nhapLoading = true;
   const sub = $('nhap-subtitle');
@@ -1186,6 +1216,10 @@ async function loadNhapView() {
       const items = Array.isArray(data.items) ? data.items : [];
       if (sub) sub.textContent = "Nhập mã SKU hoặc tên hàng";
       renderNhapSearchItems(items, q);
+      if (!items.length && opts.autoFocusOnEmpty && $('nhap-search')) {
+        $('nhap-search').focus();
+        setTimeout(nhapMoveCaretToEnd, 0);
+      }
       return;
     }
 
@@ -1220,21 +1254,29 @@ async function loadNhapView() {
   }
 }
 
-function openNhapPanel() {
+function openNhapPanel(opts = {}) {
   const panel = $('nhap-panel');
   if (!panel) return;
+  if (!opts.fromSku) nhapReturnPanel = 'search';
   searchPanel.classList.add('hidden');
   if ($('late-orders-panel')) $('late-orders-panel').classList.add('hidden');
   panel.classList.remove('hidden');
   setStatus('');
   syncNhapDateUi();
-  loadNhapView();
+  loadNhapView({ autoFocusOnEmpty: Boolean(opts.fromSku) });
 }
 
 function closeNhapPanel() {
   const panel = $('nhap-panel');
   if (panel) panel.classList.add('hidden');
-  searchPanel.classList.remove('hidden');
+  const latePanel = $('late-orders-panel');
+  if (nhapReturnPanel === 'late' && latePanel) {
+    latePanel.classList.remove('hidden');
+    searchPanel.classList.add('hidden');
+  } else {
+    searchPanel.classList.remove('hidden');
+  }
+  nhapReturnPanel = 'search';
 }
 
 if ($('nhap-trigger')) $('nhap-trigger').addEventListener('click', () => {
@@ -1282,6 +1324,14 @@ if ($('nhap-date-clear')) $('nhap-date-clear').addEventListener('click', () => {
   syncNhapDateUi();
   loadNhapView();
 });
+if ($('nhap-search')) {
+  $('nhap-search').addEventListener('focus', () => {
+    setTimeout(nhapMoveCaretToEnd, 0);
+  });
+  $('nhap-search').addEventListener('click', () => {
+    setTimeout(nhapMoveCaretToEnd, 0);
+  });
+}
 if ($('nhap-search')) $('nhap-search').addEventListener('input', () => {
   clearTimeout(nhapSearchTimer);
   nhapSearchTimer = setTimeout(loadNhapView, 220);
@@ -1338,3 +1388,12 @@ if ($('nhap-results')) {
 }
 
 (function init() { searchPanel.classList.remove('hidden'); setStatus('Sẵn sàng tra cứu đơn hàng.'); updatePrinterStatus(); setInterval(updatePrinterStatus, 30000); loadLateOrders({ force: false, silent: true }); setInterval(() => loadLateOrders({ force: false, silent: true }), 180000); fetchNhapBadgeSilent(); })();
+
+
+document.addEventListener('click', event => {
+  const skuBtn = event.target.closest('[data-nhap-sku]');
+  if (!skuBtn) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openNhapWithSku(skuBtn.dataset.nhapSku);
+});
