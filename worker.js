@@ -2089,8 +2089,9 @@ Hãy nhận diện loại phiếu và CHỈ trích xuất đúng các trường 
 
 5. Mẫu Paragon ("BIÊN NHẬN GIAO HÀNG"):
    - ngay: DD/MM/YYYY
-   - so_phieu: giá trị sau "Số phiếu:" (vd: BN347344)
-   - Với mỗi dòng hàng: ten_hang = cột "Tên, nhãn hiệu, quy cách", dvt = cột "ĐVT", so_luong = cột "SL", cai_thung = 0, so_thung = 0
+   - so_phieu: giá trị sau "Số phiếu:" (vd: DD036282, BN347344)
+   - CHỈ lấy đúng 3 cột: ten_hang = cột "Mã số" (vd: BTR125-40N., giữ nguyên ký tự in trên phiếu, KHÔNG lấy cột "Tên, nhãn hiệu, qui cách", "Mã kho", "GIÁ", "TIỀN"), dvt = cột "ĐVT", so_luong = cột "SL", cai_thung = 0, so_thung = 0
+   - Nếu có nhiều dòng trùng mã (vd: 1 dòng tính tiền + 1 dòng hàng tặng), giữ nguyên thành từng dòng riêng biệt.
 
 Chỉ trả về JSON hợp lệ theo đúng cấu trúc sau (không kèm markdown):
 {"so_phieu":"","ngay":"DD/MM/YYYY","items":[{"ten_hang":"","dvt":"","cai_thung":0,"so_thung":0,"so_luong":0}]}`;

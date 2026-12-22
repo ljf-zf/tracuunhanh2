@@ -826,3 +826,25 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
 @media(prefers-reduced-motion:reduce){
   .panel-drop-in,.panel-fade-in{animation:none !important}
 }
+
+/* === v13: Date sort toggle button (⇅) right of date picker === */
+.nhap-sort-btn{
+  width:40px;
+  height:40px;
+  flex:0 0 40px;
+  border:1.5px solid #c9e2d0;
+  border-radius:12px;
+  background:#eef7f0;
+  color:#14532d;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+  padding:0;
+  transition:transform .12s ease,background-color .15s ease;
+}
+.nhap-sort-btn:active{transform:scale(.95);background:#dcf0e1}
+.nhap-sort-btn .arrow-up,
+.nhap-sort-btn .arrow-down{stroke:#9aa79f;transition:stroke .15s ease}
+.nhap-sort-btn.sort-desc .arrow-down{stroke:#14532d}
+.nhap-sort-btn.sort-asc .arrow-up{stroke:#14532d}

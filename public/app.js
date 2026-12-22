@@ -1136,6 +1136,30 @@ if ($('late-results')) {
 // NHẬP HÀNG TAB (Golden Tech)
 // ============================================================
 let nhapMode = 'list'; // 'list' | 'total'
+let nhapSortOrder = 'desc'; // 'desc' (mới -> cũ, mặc định trên web) | 'asc' (cũ -> mới)
+let nhapLastReceipts = [];
+let nhapLastSearchItems = [];
+let nhapLastQuery = '';
+
+function nhapParseDateKeyClient(ngay) {
+  const m = String(ngay || '').match(/(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (!m) return 0;
+  const d = Number(m[1]);
+  const mo = Number(m[2]);
+  const y = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return 0;
+  return y * 10000 + mo * 100 + d;
+}
+
+function syncNhapSortUi() {
+  const btn = $('nhap-sort-btn');
+  if (!btn) return;
+  btn.classList.toggle('sort-desc', nhapSortOrder === 'desc');
+  btn.classList.toggle('sort-asc', nhapSortOrder === 'asc');
+  btn.title = nhapSortOrder === 'desc'
+    ? 'Đang xếp: Mới → Cũ (bấm để đảo)'
+    : 'Đang xếp: Cũ → Mới (bấm để đảo)';
+}
 let nhapSearchTimer = null;
 let nhapLoading = false;
 let nhapReturnPanel = 'search'; // 'search' | 'late'
@@ -1201,13 +1225,22 @@ async function fetchNhapBadgeSilent() {
 }
 
 function renderNhapReceipts(receipts) {
+  nhapLastReceipts = Array.isArray(receipts) ? receipts : [];
   const box = $('nhap-results');
   if (!box) return;
-  if (!receipts.length) {
+  if (!nhapLastReceipts.length) {
     box.innerHTML = '<div class="empty-state"><strong>Chưa có phiếu nào</strong><br>Gửi ảnh cho Bot Zalo hoặc bấm <b>Import JSON</b> để nạp dữ liệu cũ.</div>';
     return;
   }
-  box.innerHTML = receipts.map(r => {
+  const sortedReceipts = [...nhapLastReceipts].sort((a, b) => {
+    const ka = nhapParseDateKeyClient(a.ngay);
+    const kb = nhapParseDateKeyClient(b.ngay);
+    if (ka !== kb) return nhapSortOrder === 'desc' ? (kb - ka) : (ka - kb);
+    const ca = Number(a.created_at) || 0;
+    const cb = Number(b.created_at) || 0;
+    return nhapSortOrder === 'desc' ? (cb - ca) : (ca - cb);
+  });
+  box.innerHTML = sortedReceipts.map(r => {
     const items = Array.isArray(r.items) ? r.items : [];
     const sp = String(r.so_phieu || '');
     const ngay = escapeHtml(r.ngay || 'Không rõ ngày');
@@ -1231,9 +1264,11 @@ function renderNhapReceipts(receipts) {
 }
 
 function renderNhapSearchItems(items, query) {
+  nhapLastSearchItems = Array.isArray(items) ? items : [];
+  nhapLastQuery = String(query || '');
   const box = $('nhap-results');
   if (!box) return;
-  if (!items.length) {
+  if (!nhapLastSearchItems.length) {
     box.innerHTML = `<div class="empty-state"><strong>Không tìm thấy</strong><br>Không có mặt hàng nào khớp "${escapeHtml(query)}".</div>`;
     return;
   }
@@ -1243,8 +1278,13 @@ function renderNhapSearchItems(items, query) {
     if (!byDate.has(d)) byDate.set(d, []);
     byDate.get(d).push(it);
   }
+  const orderedEntries = [...byDate.entries()].sort((a, b) => {
+    const ka = nhapParseDateKeyClient(a[0]);
+    const kb = nhapParseDateKeyClient(b[0]);
+    return nhapSortOrder === 'desc' ? (kb - ka) : (ka - kb);
+  });
   const html = [];
-  for (const [d, list] of byDate.entries()) {
+  for (const [d, list] of orderedEntries) {
     const rows = list.map(it =>
       `<div class="nhap-item-row">
         <span class="nhap-item-name">${escapeHtml(it.ten_hang || '')}</span>
@@ -1345,6 +1385,7 @@ function openNhapPanel(opts = {}) {
   triggerPanelAnim(panel, 'panel-drop-in');
   setStatus('');
   syncNhapDateUi();
+  syncNhapSortUi();
   loadNhapView({ autoFocusOnEmpty: Boolean(opts.fromSku) });
 }
 
@@ -1407,6 +1448,13 @@ if ($('nhap-date-clear')) $('nhap-date-clear').addEventListener('click', () => {
   if ($('nhap-date')) $('nhap-date').value = '';
   syncNhapDateUi();
   loadNhapView();
+});
+if ($('nhap-sort-btn')) $('nhap-sort-btn').addEventListener('click', () => {
+  nhapSortOrder = nhapSortOrder === 'desc' ? 'asc' : 'desc';
+  syncNhapSortUi();
+  const q = ($('nhap-search')?.value || '').trim();
+  if (q && nhapLastSearchItems.length) renderNhapSearchItems(nhapLastSearchItems, nhapLastQuery || q);
+  else if (nhapMode === 'list' && nhapLastReceipts.length) renderNhapReceipts(nhapLastReceipts);
 });
 if ($('nhap-search')) {
   $('nhap-search').addEventListener('focus', () => {
