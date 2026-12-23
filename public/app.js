@@ -1171,9 +1171,37 @@ function nhapMoveCaretToEnd() {
   try { inp.setSelectionRange(len, len); } catch (_) {}
 }
 
+async function nhapCopyText(text) {
+  const value = String(text || '');
+  if (!value) return false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, value.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
 function openNhapWithSku(sku) {
   const cleanSku = String(sku || '').trim();
   if (!cleanSku) return;
+  nhapCopyText(cleanSku).then(ok => {
+    if (ok) setStatus(`Đã copy: ${cleanSku}`, 'success');
+  });
   const latePanel = $('late-orders-panel');
   nhapReturnPanel = (latePanel && !latePanel.classList.contains('hidden')) ? 'late' : 'search';
   const searchInput = $('nhap-search');
@@ -1383,7 +1411,7 @@ function openNhapPanel(opts = {}) {
   if ($('late-orders-panel')) $('late-orders-panel').classList.add('hidden');
   panel.classList.remove('hidden');
   triggerPanelAnim(panel, 'panel-drop-in');
-  setStatus('');
+  if (!opts.fromSku) setStatus('');
   syncNhapDateUi();
   syncNhapSortUi();
   loadNhapView({ autoFocusOnEmpty: Boolean(opts.fromSku) });

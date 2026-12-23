@@ -2072,7 +2072,7 @@ Hãy nhận diện loại phiếu và CHỈ trích xuất đúng các trường 
    - so_phieu: số SO hoặc OD
    - Với mỗi dòng hàng: ten_hang = cột "Mã hàng" (vd: GT8-120T), dvt = cột "ĐVT", so_luong = cột "Số lượng", cai_thung = 0, so_thung = 0
 
-2. Mẫu Hoàng Phát / Panasonic ("PHIẾU GIAO HÀNG"):
+2. Mẫu Hoàng Phát / Panasonic ("PHIẾU GIAO HÀNG" có "PO No" và cột "THÔNG TIN HÀNG HÓA"):
    - ngay: DD/MM/YYYY
    - so_phieu: PO No
    - Với mỗi dòng hàng: ten_hang = cột "THÔNG TIN HÀNG HÓA", dvt = cột "ĐVT", so_luong = cột "SỐ LƯỢNG", cai_thung = 0, so_thung = 0
@@ -2092,6 +2092,13 @@ Hãy nhận diện loại phiếu và CHỈ trích xuất đúng các trường 
    - so_phieu: giá trị sau "Số phiếu:" (vd: DD036282, BN347344)
    - CHỈ lấy đúng 3 cột: ten_hang = cột "Mã số" (vd: BTR125-40N., giữ nguyên ký tự in trên phiếu, KHÔNG lấy cột "Tên, nhãn hiệu, qui cách", "Mã kho", "GIÁ", "TIỀN"), dvt = cột "ĐVT", so_luong = cột "SL", cai_thung = 0, so_thung = 0
    - Nếu có nhiều dòng trùng mã (vd: 1 dòng tính tiền + 1 dòng hàng tặng), giữ nguyên thành từng dòng riêng biệt.
+
+6. Mẫu Hoàng Ngân / KiotViet ("PHIẾU GIAO HÀNG" có chữ "KiotViet", "Hoàng Ngân", hoặc bảng có cột "Mã Hàng" + "Tên hàng hóa, dịch vụ" + "Số lượng" + "Hình ảnh"):
+   - ngay: DD/MM/YYYY (lấy ngày lập/ngày in trên phiếu, KHÔNG lấy năm trong dòng "Thông tư .../2024" nếu có phiếu thu che bên trên)
+   - so_phieu: giá trị sau "Mã phiếu:" (vd: HD042273)
+   - CHỈ lấy cột "Mã Hàng" cho ten_hang (vd: BBD1201CNV, NLFT1506, NLFT2006) — TUYỆT ĐỐI KHÔNG lấy cột "Tên hàng hóa, dịch vụ"
+   - dvt: đơn vị tính trong ngoặc cuối tên hàng nếu có (vd: cái), không có để ""
+   - so_luong: cột "Số lượng", cai_thung = 0, so_thung = 0
 
 Chỉ trả về JSON hợp lệ theo đúng cấu trúc sau (không kèm markdown):
 {"so_phieu":"","ngay":"DD/MM/YYYY","items":[{"ten_hang":"","dvt":"","cai_thung":0,"so_thung":0,"so_luong":0}]}`;
