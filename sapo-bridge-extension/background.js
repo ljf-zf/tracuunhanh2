@@ -95,27 +95,10 @@ async function connectBridge() {
       let message;
       try { message = JSON.parse(event.data); } catch (_) { return; }
       if (message.type === 'trigger-sapo-print') {
-        const saved = await chrome.storage.local.get(['sapoTabId', 'sapoFrameId']);
-        let targetTabId = Number(saved.sapoTabId) || 0;
-        let targetFrameId = Number(saved.sapoFrameId) || 0;
-        if (!targetTabId) {
-          const tabs = await chrome.tabs.query({ url: ['https://market-place.sapoapps.vn/*', 'https://*.mysapogo.com/*'] });
-          const tab = tabs.find(item => item.active) || tabs[0];
-          if (tab?.id) {
-            const frames = await chrome.webNavigation.getAllFrames({ tabId: tab.id }).catch(() => []);
-            const frame = frames.find(item => /market-place\.sapoapps\.vn|mysapogo\.com/i.test(item.url)) || frames[0];
-            targetTabId = tab.id; targetFrameId = frame?.frameId || 0;
-          }
+        const ok = await sendTriggerToSapoTab(message);
+        if (!ok.ok) {
+          socket.send(JSON.stringify({ type: 'bridge-trigger-error', requestId: message.requestId, error: ok.error }));
         }
-        if (!targetTabId) {
-          socket.send(JSON.stringify({ type: 'bridge-trigger-error', requestId: message.requestId, error: 'Không tìm thấy tab Sapo đang mở trên Edge.' }));
-          return;
-        }
-        chrome.tabs.sendMessage(targetTabId, { type: 'TRIGGER_SAPO_PRINT', command: message }, { frameId: targetFrameId }, response => {
-          if (chrome.runtime.lastError || response?.ok === false) {
-            socket.send(JSON.stringify({ type: 'bridge-trigger-error', requestId: message.requestId, error: response?.error || 'Không gửi được lệnh tới tab Sapo.' }));
-          }
-        });
       }
     };
     socket.onclose = () => {
@@ -183,9 +166,211 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!response.ok || !result.ok) console.warn('[Sapo Print Bridge] Worker từ chối sự kiện:', result.error || response.status);
         else console.info('[Sapo Print Bridge] Đã đồng bộ PDF vận đơn:', result.saved);
       } catch (error) { console.warn('[Sapo Print Bridge] Không gửi được sự kiện:', error.message); }
+      inspectBillsForAhamove(event.order_bills).catch(() => {});
     });
   }
   if (message?.type === 'SAPO_TRIGGER_ERROR' && bridgeSocket?.readyState === WebSocket.OPEN) {
     bridgeSocket.send(JSON.stringify({ type: 'bridge-trigger-error', requestId: message.requestId, error: message.error }));
   }
 });
+
+// ============================================================
+// v17: Tự động soi bill PDF phát hiện Ahamove (1 đơn/lượt)
+// ============================================================
+let activeCarrierScan = null;
+let carrierScanBusy = false;
+let carrierScanTimer = null;
+
+async function sendTriggerToSapoTab(command) {
+  const saved = await chrome.storage.local.get(['sapoTabId', 'sapoFrameId']);
+  let targetTabId = Number(saved.sapoTabId) || 0;
+  let targetFrameId = Number(saved.sapoFrameId) || 0;
+  if (!targetTabId) {
+    const tabs = await chrome.tabs.query({ url: ['https://market-place.sapoapps.vn/*', 'https://*.mysapogo.com/*'] });
+    const tab = tabs.find(item => item.active) || tabs[0];
+    if (tab?.id) {
+      const frames = await chrome.webNavigation.getAllFrames({ tabId: tab.id }).catch(() => []);
+      const frame = frames.find(item => /market-place\.sapoapps\.vn|mysapogo\.com/i.test(item.url)) || frames[0];
+      targetTabId = tab.id;
+      targetFrameId = frame?.frameId || 0;
+    }
+  }
+  if (!targetTabId) return { ok: false, error: 'Không tìm thấy tab Sapo đang mở trên Edge.' };
+  return await new Promise(resolve => {
+    chrome.tabs.sendMessage(targetTabId, { type: 'TRIGGER_SAPO_PRINT', command }, { frameId: targetFrameId }, response => {
+      if (chrome.runtime.lastError || response?.ok === false) {
+        resolve({ ok: false, error: response?.error || 'Không gửi được lệnh tới tab Sapo.' });
+      } else {
+        resolve({ ok: true });
+      }
+    });
+  });
+}
+
+async function inflateBytes(bytes) {
+  if (typeof DecompressionStream !== 'function') return null;
+  for (const format of ['deflate', 'deflate-raw']) {
+    try {
+      const ds = new DecompressionStream(format);
+      const writer = ds.writable.getWriter();
+      writer.write(bytes);
+      writer.close();
+      const reader = ds.readable.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > 2 * 1024 * 1024) break;
+        chunks.push(value);
+      }
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+      return new TextDecoder('latin1').decode(out);
+    } catch (_) {}
+  }
+  return null;
+}
+
+async function detectAhamoveInPdf(pdfUrl) {
+  if (!pdfUrl || !/^https:\/\//i.test(pdfUrl)) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(pdfUrl, { cache: 'no-store', signal: controller.signal });
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    if (!buf || buf.byteLength < 64 || buf.byteLength > 4 * 1024 * 1024) return null;
+    const bytes = new Uint8Array(buf);
+    const latin = new TextDecoder('latin1').decode(bytes);
+    if (/ahamove/i.test(latin)) return 'Ahamove';
+
+    // Scan FlateDecode PDF streams natively using DecompressionStream
+    let pos = 0;
+    let streamsChecked = 0;
+    while (pos < latin.length && streamsChecked < 40) {
+      const sIdx = latin.indexOf('stream', pos);
+      if (sIdx < 0) break;
+      let dataStart = sIdx + 6;
+      if (latin[dataStart] === '\r' && latin[dataStart + 1] === '\n') dataStart += 2;
+      else if (latin[dataStart] === '\n' || latin[dataStart] === '\r') dataStart += 1;
+      else { pos = dataStart; continue; }
+      const eIdx = latin.indexOf('endstream', dataStart);
+      if (eIdx < 0) break;
+      let dataEnd = eIdx;
+      while (dataEnd > dataStart && (latin[dataEnd - 1] === '\n' || latin[dataEnd - 1] === '\r')) dataEnd--;
+      const slice = bytes.subarray(dataStart, dataEnd);
+      pos = eIdx + 9;
+      if (slice.byteLength < 8 || slice.byteLength > 512 * 1024) continue;
+      streamsChecked++;
+      const text = await inflateBytes(slice);
+      if (text && /ahamove/i.test(text)) return 'Ahamove';
+    }
+    return null;
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function reportCarrierResult({ trackingCode, orderId = '', orderCode = '', carrier = null, status = 'unknown' }) {
+  const config = await getConfig();
+  const workerUrl = String(config.workerUrl || '').trim().replace(/\/+$/, '');
+  const bridgeToken = String(config.bridgeToken || '').trim();
+  if (!workerUrl || !bridgeToken || !trackingCode) return;
+  try {
+    await fetch(`${workerUrl}/api/carrier/result`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Sapo-Bridge-Key': bridgeToken },
+      body: JSON.stringify({ trackingCode, orderId, orderCode, carrier, status })
+    });
+  } catch (_) {}
+}
+
+async function inspectBillsForAhamove(orderBills) {
+  if (!Array.isArray(orderBills) || !orderBills.length) return;
+  for (const bill of orderBills) {
+    const pdfUrl = String(bill.bill_url || bill.pdf_url || bill.url || '').trim();
+    const orderId = String(bill.order_id || bill.id || '').trim();
+    const orderCode = String(bill.order_code || bill.code || '').trim();
+    const trackingCode = String(bill.tracking_code || bill.tracking_number || '').trim().toUpperCase();
+    const matchedActive = activeCarrierScan && (
+      (orderId && String(activeCarrierScan.orderId) === orderId) ||
+      (orderCode && String(activeCarrierScan.orderCode) === orderCode) ||
+      (trackingCode && String(activeCarrierScan.trackingCode).toUpperCase() === trackingCode)
+    );
+    const targetTracking = trackingCode || (matchedActive ? String(activeCarrierScan.trackingCode).toUpperCase() : '');
+    if (!pdfUrl || !targetTracking) continue;
+    const found = await detectAhamoveInPdf(pdfUrl);
+    if (found === 'Ahamove') {
+      console.info('[Sapo Print Bridge] Phát hiện Ahamove từ bill gốc:', targetTracking);
+      await reportCarrierResult({ trackingCode: targetTracking, orderId, orderCode, carrier: 'Ahamove', status: 'done' });
+      if (matchedActive && activeCarrierScan.resolve) {
+        activeCarrierScan.resolve({ done: true, carrier: 'Ahamove' });
+        activeCarrierScan = null;
+      }
+    } else if (matchedActive && activeCarrierScan.resolve) {
+      await reportCarrierResult({ trackingCode: targetTracking, orderId, orderCode, carrier: null, status: 'unknown' });
+      activeCarrierScan.resolve({ done: true, carrier: null });
+      activeCarrierScan = null;
+    }
+  }
+}
+
+async function pollNextCarrierScan() {
+  if (carrierScanBusy || activeCarrierScan) return;
+  const config = await getConfig();
+  const workerUrl = String(config.workerUrl || '').trim().replace(/\/+$/, '');
+  const bridgeToken = String(config.bridgeToken || '').trim();
+  if (!workerUrl || !bridgeToken) return;
+  carrierScanBusy = true;
+  try {
+    const res = await fetch(`${workerUrl}/api/carrier/pending?limit=1`, {
+      headers: { 'X-Sapo-Bridge-Key': bridgeToken },
+      cache: 'no-store'
+    });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    const job = Array.isArray(data.jobs) ? data.jobs[0] : null;
+    if (!job || !job.trackingCode || !job.orderId) return;
+    const scanDone = new Promise(resolve => {
+      const timeout = setTimeout(() => {
+        if (activeCarrierScan && activeCarrierScan.trackingCode === job.trackingCode) {
+          activeCarrierScan = null;
+        }
+        resolve({ done: false, timeout: true });
+      }, 18000);
+      activeCarrierScan = {
+        trackingCode: String(job.trackingCode).toUpperCase(),
+        orderId: String(job.orderId),
+        orderCode: String(job.orderCode || ''),
+        resolve: payload => { clearTimeout(timeout); resolve(payload); }
+      };
+    });
+    const reqId = `carrier-scan-${Date.now()}`;
+    const trig = await sendTriggerToSapoTab({ requestId: reqId, orderId: String(job.orderId), orderCode: String(job.orderCode || '') });
+    if (!trig.ok) {
+      if (activeCarrierScan?.resolve) activeCarrierScan.resolve({ done: false, error: trig.error });
+      activeCarrierScan = null;
+      await reportCarrierResult({ trackingCode: job.trackingCode, orderId: job.orderId, orderCode: job.orderCode, carrier: null, status: 'unknown' });
+      return;
+    }
+    const outcome = await scanDone;
+    if (outcome?.timeout) {
+      await reportCarrierResult({ trackingCode: job.trackingCode, orderId: job.orderId, orderCode: job.orderCode, carrier: null, status: 'unknown' });
+    }
+  } catch (_) {
+  } finally {
+    carrierScanBusy = false;
+  }
+}
+
+function startCarrierScanLoop() {
+  if (carrierScanTimer) return;
+  carrierScanTimer = setInterval(() => { pollNextCarrierScan(); }, 25000);
+  setTimeout(() => { pollNextCarrierScan(); }, 6000);
+}
+startCarrierScanLoop();

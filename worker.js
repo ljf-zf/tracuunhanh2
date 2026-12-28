@@ -840,12 +840,7 @@ function carrierMatchesSelection(rawCarrier, selectedSet, orderMeta = null) {
     if (orderMeta && orderMeta.carrierSource && orderMeta.carrier === 'Ahamove') return true;
   }
 
-  // Ahamove: also include GHN orders awaiting/unknown bill scan so zero express orders are missed
-  if (selectedSet.has('ahamove') && lower === 'ghn' && orderMeta) {
-    if (orderMeta.carrierScanStatus === 'pending' || orderMeta.carrierScanStatus === 'unknown') {
-      return true;
-    }
-  }
+  // Option B: Ahamove filter only returns orders confirmed as Ahamove
 
   if (!text || lower === 'chưa xác định' || lower === 'chờ đvvc') {
     return selectedSet.has('chờ đvvc');
@@ -3306,8 +3301,24 @@ export default {
       if (!expected) return json({ ok: false, error: 'Chưa cấu hình SAPO_BRIDGE_TOKEN.' }, 503);
       if (!constantTimeEqual(supplied, expected)) return json({ ok: false, error: 'Bridge token không đúng.' }, 401);
       const limit = url.searchParams.get('limit') || '1';
-      const res = await nhapGetStore(env).fetch(`https://nhaphang-store/carrier-pending?limit=${encodeURIComponent(limit)}`);
-      return new Response(res.body, { status: res.status, headers: res.headers });
+      const store = nhapGetStore(env);
+      let res = await store.fetch(`https://nhaphang-store/carrier-pending?limit=${encodeURIComponent(limit)}`);
+      let data = await res.json().catch(() => ({ ok: true, jobs: [] }));
+      if (!Array.isArray(data.jobs) || data.jobs.length === 0) {
+        const nowMs = Date.now();
+        if (!globalThis.__lastCarrierAutoEnqueueAt || nowMs - globalThis.__lastCarrierAutoEnqueueAt >= 120000) {
+          globalThis.__lastCarrierAutoEnqueueAt = nowMs;
+          try {
+            const config = await getSapoConfig(env);
+            const p1 = await fetchCachedOrdersPage(config, env, 1, 'hot', request.signal);
+            const mapped = (p1?.indexed || []).map(entry => mapOrder(entry.raw));
+            await lookupCarrierOverrides(env, mapped);
+            res = await store.fetch(`https://nhaphang-store/carrier-pending?limit=${encodeURIComponent(limit)}`);
+            data = await res.json().catch(() => ({ ok: true, jobs: [] }));
+          } catch (_) {}
+        }
+      }
+      return json(data);
     }
     if (request.method === 'POST' && url.pathname === '/api/carrier/result') {
       const expected = String(env.SAPO_BRIDGE_TOKEN || '');

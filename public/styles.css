@@ -1026,3 +1026,10 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
 }
 .carrier-scan-tag:active{transform:scale(.96)}
 .carrier-scan-tag:disabled{opacity:.6;cursor:wait}
+
+/* === v18: Ahamove pill in warm orange style (matching screenshot) === */
+.carrier.ahamove{
+  background:#fff7ed;
+  border:1px solid #fed7aa;
+  color:#c2410c;
+}
