@@ -157,7 +157,8 @@ function normalizeCarrierName(raw) {
   if (!text) return '';
   const norm = normalizeSearch(text);
   if (!norm || /^(chua xac dinh|unknown|none|null|n a|khong ro|chua co)$/.test(norm)) return '';
-  if (/spx instant|shopee.*instant|hoa toc/.test(norm)) return text.length <= 20 ? text : 'Hỏa tốc';
+  if (/spx instant|shopee.*instant|hoa toc/.test(norm)) return /spx/.test(norm) ? 'SPX Instant' : (text.length <= 20 ? text : 'Hỏa tốc');
+  if (/spx|shopee express|shopee xpress/.test(norm) && /cong kenh|bulky/.test(norm)) return 'SPX cồng kềnh';
   if (/spx|shopee express|shopee xpress/.test(norm)) return 'SPX';
   if (/green sm|greensm|xanh sm/.test(norm)) return 'Green SM';
   if (/grabexpress|grab express/.test(norm)) return 'GrabExpress';
@@ -234,7 +235,7 @@ function getCarrier(o) {
     ['green sm', 'Green SM'], ['greensm', 'Green SM'], ['xanh sm', 'Green SM'],
     ['grabexpress', 'GrabExpress'], ['grab', 'Grab'],
     ['be delivery', 'be'], ['bedelivery', 'be'], ['befood', 'be'],
-    ['spx instant', 'SPX Instant'], ['spx express', 'SPX'], ['shopee express', 'SPX'], ['shopee xpress', 'SPX'], ['spx', 'SPX'],
+    ['spx instant', 'SPX Instant'], ['spx express hang cong kenh', 'SPX cồng kềnh'], ['spx cong kenh', 'SPX cồng kềnh'], ['spx bulky', 'SPX cồng kềnh'], ['spx express', 'SPX'], ['shopee express', 'SPX'], ['shopee xpress', 'SPX'], ['spx', 'SPX'],
     ['ahamove', 'Ahamove'], ['lalamove', 'Lalamove'],
     ['giao hang nhanh', 'GHN'], ['ghn', 'GHN'],
     ['giao hang tiet kiem', 'GHTK'], ['ghtk', 'GHTK'],
@@ -368,7 +369,7 @@ function mapOrder(o) {
     trackingCode: String(o.tracking_code || o.tracking_number || ''),
     createdAt: createdTs ? new Date(createdTs).toISOString() : rawCreated,
     createdTs,
-    carrier: getCarrier(o),
+    carrier: (function(c){ if (c === 'SPX') { const m = normalizeSearch([o.shipping_method_name, o.shipping_service_name, o.shipping_provider_name, o.shipping_type, o.delivery_type, o.service_type, o.channel_shipping_method, o.logistic_type, typeof o.shipping_method === 'string' ? o.shipping_method : (o.shipping_method?.name || '')].filter(Boolean).join(' ')); if (/cong kenh|bulky/.test(m)) return 'SPX cồng kềnh'; } return c; })(getCarrier(o)),
     address: getAddress(o),
     ...getPrintFields(o),
     items: getItems(o),
@@ -815,14 +816,81 @@ function orderMatchesQuery(order, normalizedQuery) {
 function orderHasExactCode(rawOrder, normalizedQuery) {
   return orderCodeCandidates(rawOrder).some(value => normalizeSearch(value) === normalizedQuery);
 }
-function carrierMatchesSelection(rawCarrier, selectedSet) {
+const HOT_CHANNEL_CARRIERS = new Set([
+  'spx instant', 'green sm', 'grabexpress', 'grab', 'ahamove', 'lalamove', 'be', 'hỏa tốc', 'hoa toc'
+]);
+
+function carrierMatchesSelection(rawCarrier, selectedSet, orderMeta = null) {
   if (!selectedSet || selectedSet.size === 0) return true;
   const text = String(rawCarrier || '').trim();
   const lower = text.toLowerCase();
+
+  // Exact direct match
+  if (selectedSet.has(lower)) return true;
+
+  // Grab matches both Grab and GrabExpress
+  if (selectedSet.has('grab') && (lower === 'grab' || lower === 'grabexpress')) return true;
+
+  // SPX cồng kềnh matches SPX cồng kềnh or Hàng cồng kềnh
+  if (selectedSet.has('spx cồng kềnh') && (lower === 'spx cồng kềnh' || lower === 'hàng cồng kềnh')) return true;
+
+  // Hỏa tốc aggregates all express channels
+  if (selectedSet.has('hỏa tốc')) {
+    if (HOT_CHANNEL_CARRIERS.has(lower)) return true;
+    if (orderMeta && orderMeta.carrierSource && orderMeta.carrier === 'Ahamove') return true;
+  }
+
+  // Ahamove: also include GHN orders awaiting/unknown bill scan so zero express orders are missed
+  if (selectedSet.has('ahamove') && lower === 'ghn' && orderMeta) {
+    if (orderMeta.carrierScanStatus === 'pending' || orderMeta.carrierScanStatus === 'unknown') {
+      return true;
+    }
+  }
+
   if (!text || lower === 'chưa xác định' || lower === 'chờ đvvc') {
     return selectedSet.has('chờ đvvc');
   }
-  return selectedSet.has(lower);
+  return false;
+}
+
+function normalizeTrackingKey(code) {
+  return String(code || '').trim().toUpperCase();
+}
+
+async function lookupCarrierOverrides(env, orders) {
+  if (!env.NHAP_STORE || !Array.isArray(orders) || !orders.length) return orders;
+  const candidates = orders.filter(o => String(o.carrier || '').trim().toUpperCase() === 'GHN' && o.trackingCode);
+  if (!candidates.length) return orders;
+  try {
+    const store = nhapGetStore(env);
+    const items = candidates.map(o => ({
+      trackingCode: normalizeTrackingKey(o.trackingCode),
+      orderId: String(o.id || ''),
+      orderCode: String(o.code || '')
+    }));
+    const res = await store.fetch('https://nhaphang-store/carrier-lookup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ items })
+    });
+    if (!res.ok) return orders;
+    const data = await res.json().catch(() => ({}));
+    const map = data && data.results && typeof data.results === 'object' ? data.results : {};
+    for (const o of orders) {
+      if (String(o.carrier || '').trim().toUpperCase() !== 'GHN' || !o.trackingCode) continue;
+      const tk = normalizeTrackingKey(o.trackingCode);
+      const rec = map[tk];
+      if (!rec) continue;
+      if (rec.carrier && (rec.source === 'manual' || rec.status === 'done')) {
+        o.carrier = rec.carrier;
+        o.carrierSource = rec.source || 'pdf';
+        o.carrierScanStatus = 'done';
+      } else {
+        o.carrierScanStatus = rec.status || 'pending';
+      }
+    }
+  } catch (_) {}
+  return orders;
 }
 
 async function searchOrders(request, env) {
@@ -888,7 +956,6 @@ async function searchOrders(request, env) {
           const m = matchIndexedOrder(entry, normalizedQuery);
           if (m.matched) {
             const mapped = mapOrder(entry.raw);
-            if (!carrierMatchesSelection(mapped.carrier, selectedCarrierSet)) continue;
             if (m.exact) serverExactFound = true;
             serverMatches.push({ ...mapped, matchedBy: m.matchedBy });
           }
@@ -897,13 +964,17 @@ async function searchOrders(request, env) {
           serverExactFound ||
           (serverMatches.length > 0 && (serverRes.orders.length < 100 || (serverRes.total > 0 && serverRes.total <= serverRes.orders.length)));
         if (verifiedFiltered) {
-          serverMatches.sort((a, b) => b.createdTs - a.createdTs);
+          await lookupCarrierOverrides(env, serverMatches);
+          const finalServer = hasCarriers
+            ? serverMatches.filter(o => carrierMatchesSelection(o.carrier, selectedCarrierSet, o))
+            : serverMatches;
+          finalServer.sort((a, b) => b.createdTs - a.createdTs);
           const data = {
             query,
             scope,
             carriers: selectedCarriers,
-            count: serverMatches.length,
-            orders: serverMatches,
+            count: finalServer.length,
+            orders: finalServer,
             scanned: serverRes.orders.length,
             scannedPages: 1,
             shopsCount,
@@ -951,12 +1022,10 @@ async function searchOrders(request, env) {
           const m = matchIndexedOrder(entry, normalizedQuery);
           if (!m.matched) continue;
           const mapped = mapOrder(entry.raw);
-          if (!carrierMatchesSelection(mapped.carrier, selectedCarrierSet)) continue;
           if (exactIdentifier && m.exact) exactFound = true;
           matchedOrders.push({ ...mapped, matchedBy: m.matchedBy });
         } else if (hasCarriers) {
           const mapped = mapOrder(entry.raw);
-          if (!carrierMatchesSelection(mapped.carrier, selectedCarrierSet)) continue;
           matchedOrders.push({ ...mapped, matchedBy: ['carrier'] });
         }
       }
@@ -1009,7 +1078,11 @@ async function searchOrders(request, env) {
       }
     }
 
-    matchedOrders.sort((a, b) => b.createdTs - a.createdTs);
+    await lookupCarrierOverrides(env, matchedOrders);
+    const filteredOrders = hasCarriers
+      ? matchedOrders.filter(o => carrierMatchesSelection(o.carrier, selectedCarrierSet, o))
+      : matchedOrders;
+    filteredOrders.sort((a, b) => b.createdTs - a.createdTs);
     const definitiveExact = exactIdentifier && exactFound;
     const hitLimit = !reachedEnd && !definitiveExact && lastScannedPage >= maxPages;
     const nextPage = !failedPage && !reachedEnd && !definitiveExact && lastScannedPage < maxPages ? lastScannedPage + 1 : null;
@@ -1018,8 +1091,8 @@ async function searchOrders(request, env) {
       query,
       scope,
       carriers: selectedCarriers,
-      count: matchedOrders.length,
-      orders: matchedOrders,
+      count: filteredOrders.length,
+      orders: filteredOrders,
       scanned,
       scannedPages,
       shopsCount,
@@ -3084,6 +3157,117 @@ export class NhapHangStore {
       });
     }
 
+    // --- v16: Ahamove vs GHN carrier_scan table ---
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS carrier_scan (
+      tracking_code TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL DEFAULT '',
+      order_code TEXT NOT NULL DEFAULT '',
+      carrier TEXT,
+      source TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      lease_until INTEGER,
+      updated_at INTEGER NOT NULL
+    )`);
+
+    if (request.method === 'POST' && p === '/carrier-lookup') {
+      const body = await request.json().catch(() => ({}));
+      const items = Array.isArray(body.items) ? body.items.slice(0, 200) : [];
+      const nowMs = Date.now();
+      const results = {};
+      for (const it of items) {
+        const tk = String(it?.trackingCode || '').trim().toUpperCase();
+        if (!tk) continue;
+        const row = this.sql.exec(
+          'SELECT tracking_code, carrier, source, status, updated_at FROM carrier_scan WHERE tracking_code = ?',
+          tk
+        ).toArray()[0];
+        if (!row) {
+          this.sql.exec(
+            'INSERT OR IGNORE INTO carrier_scan (tracking_code, order_id, order_code, carrier, source, status, attempts, lease_until, updated_at) VALUES (?, ?, ?, NULL, NULL, ?, 0, NULL, ?)',
+            tk, String(it.orderId || ''), String(it.orderCode || ''), 'pending', nowMs
+          );
+          results[tk] = { carrier: null, source: null, status: 'pending' };
+        } else {
+          results[tk] = { carrier: row.carrier || null, source: row.source || null, status: row.status || 'pending' };
+        }
+      }
+      return json({ ok: true, results });
+    }
+
+    if (request.method === 'GET' && p === '/carrier-pending') {
+      const limit = Math.max(1, Math.min(10, Number(url.searchParams.get('limit') || 1)));
+      const nowMs = Date.now();
+      const leaseMs = 60 * 1000;
+      const rows = this.sql.exec(
+        "SELECT tracking_code, order_id, order_code, attempts FROM carrier_scan WHERE (status = 'pending' OR (status = 'leased' AND (lease_until IS NULL OR lease_until < ?))) AND attempts < 5 ORDER BY updated_at ASC LIMIT ?",
+        nowMs, limit
+      ).toArray();
+      for (const r of rows) {
+        this.sql.exec(
+          "UPDATE carrier_scan SET status = 'leased', lease_until = ?, attempts = attempts + 1, updated_at = ? WHERE tracking_code = ?",
+          nowMs + leaseMs, nowMs, r.tracking_code
+        );
+      }
+      return json({
+        ok: true,
+        jobs: rows.map(r => ({
+          trackingCode: r.tracking_code,
+          orderId: r.order_id,
+          orderCode: r.order_code,
+          attempts: Number(r.attempts || 0) + 1
+        }))
+      });
+    }
+
+    if (request.method === 'POST' && p === '/carrier-result') {
+      const body = await request.json().catch(() => ({}));
+      const tk = String(body.trackingCode || '').trim().toUpperCase();
+      if (!tk) return json({ ok: false, error: 'Thiếu trackingCode.' }, 400);
+      const rawCarrier = String(body.carrier || '').trim();
+      const carrier = (rawCarrier === 'Ahamove' || rawCarrier === 'GHN') ? rawCarrier : null;
+      const status = body.status === 'done' && carrier ? 'done' : 'unknown';
+      const nowMs = Date.now();
+      const existing = this.sql.exec('SELECT source FROM carrier_scan WHERE tracking_code = ?', tk).toArray()[0];
+      if (existing && existing.source === 'manual') {
+        return json({ ok: true, skipped: 'manual' });
+      }
+      this.sql.exec(
+        `INSERT INTO carrier_scan (tracking_code, order_id, order_code, carrier, source, status, attempts, lease_until, updated_at)
+         VALUES (?, ?, ?, ?, 'pdf', ?, 1, NULL, ?)
+         ON CONFLICT(tracking_code) DO UPDATE SET
+           carrier = excluded.carrier,
+           source = 'pdf',
+           status = excluded.status,
+           lease_until = NULL,
+           updated_at = excluded.updated_at`,
+        tk, String(body.orderId || ''), String(body.orderCode || ''), carrier, status, nowMs
+      );
+      return json({ ok: true, trackingCode: tk, carrier, status });
+    }
+
+    if (request.method === 'POST' && p === '/carrier-override') {
+      const body = await request.json().catch(() => ({}));
+      const tk = String(body.trackingCode || '').trim().toUpperCase();
+      const rawCarrier = String(body.carrier || '').trim();
+      if (!tk || (rawCarrier !== 'Ahamove' && rawCarrier !== 'GHN')) {
+        return json({ ok: false, error: 'Thiếu trackingCode hoặc carrier không hợp lệ (Ahamove/GHN).' }, 400);
+      }
+      const nowMs = Date.now();
+      this.sql.exec(
+        `INSERT INTO carrier_scan (tracking_code, order_id, order_code, carrier, source, status, attempts, lease_until, updated_at)
+         VALUES (?, ?, ?, ?, 'manual', 'done', 0, NULL, ?)
+         ON CONFLICT(tracking_code) DO UPDATE SET
+           carrier = excluded.carrier,
+           source = 'manual',
+           status = 'done',
+           lease_until = NULL,
+           updated_at = excluded.updated_at`,
+        tk, String(body.orderId || ''), String(body.orderCode || ''), rawCarrier, nowMs
+      );
+      return json({ ok: true, trackingCode: tk, carrier: rawCarrier, source: 'manual', status: 'done' });
+    }
+
     return json({ ok: false, error: 'Unknown DO route' }, 404);
   }
 }
@@ -3108,6 +3292,34 @@ export default {
     if (url.pathname === '/api/print-original/prepare') return handleOriginalPrepareRequest(request, env);
     if (url.pathname === '/api/print-original') return handleOriginalPrintRequest(request, env);
     if (url.pathname === '/api/sapo/print-event') return handleSapoPrintEvent(request, env);
+    if (request.method === 'POST' && url.pathname === '/api/carrier/override') {
+      if (!env.NHAP_STORE) return json({ ok: false, error: 'NHAP_STORE chưa được cấu hình.' }, 503);
+      const body = await request.text();
+      const res = await nhapGetStore(env).fetch('https://nhaphang-store/carrier-override', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body
+      });
+      return new Response(res.body, { status: res.status, headers: res.headers });
+    }
+    if (request.method === 'GET' && url.pathname === '/api/carrier/pending') {
+      const expected = String(env.SAPO_BRIDGE_TOKEN || '');
+      const supplied = String(request.headers.get('X-Sapo-Bridge-Key') || '');
+      if (!expected) return json({ ok: false, error: 'Chưa cấu hình SAPO_BRIDGE_TOKEN.' }, 503);
+      if (!constantTimeEqual(supplied, expected)) return json({ ok: false, error: 'Bridge token không đúng.' }, 401);
+      const limit = url.searchParams.get('limit') || '1';
+      const res = await nhapGetStore(env).fetch(`https://nhaphang-store/carrier-pending?limit=${encodeURIComponent(limit)}`);
+      return new Response(res.body, { status: res.status, headers: res.headers });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/carrier/result') {
+      const expected = String(env.SAPO_BRIDGE_TOKEN || '');
+      const supplied = String(request.headers.get('X-Sapo-Bridge-Key') || '');
+      if (!expected) return json({ ok: false, error: 'Chưa cấu hình SAPO_BRIDGE_TOKEN.' }, 503);
+      if (!constantTimeEqual(supplied, expected)) return json({ ok: false, error: 'Bridge token không đúng.' }, 401);
+      const body = await request.text();
+      const res = await nhapGetStore(env).fetch('https://nhaphang-store/carrier-result', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body
+      });
+      return new Response(res.body, { status: res.status, headers: res.headers });
+    }
     if (url.pathname === '/api/sync-sapo-auth') {
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204, headers: {

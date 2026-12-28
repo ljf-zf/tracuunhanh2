@@ -95,7 +95,18 @@ function buildOrderCardHtml(order, opts = {}) {
           <span class="${packClass}" data-pack-key="${escapeHtml(key)}">${escapeHtml(packLabel)}</span>
         </div>
       </div>
-      <span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(carrierLabel)}</span>
+      <div class="carrier-wrap">
+        <span class="carrier ${carrierUnknown ? 'unknown' : ''}">${escapeHtml(carrierLabel)}</span>
+        ${order.trackingCode && (order.carrier === 'GHN' || order.carrierSource === 'manual' || order.carrierSource === 'pdf') ? (
+          order.carrier === 'Ahamove' && (order.carrierSource === 'manual' || order.carrierSource === 'pdf')
+            ? `<button type="button" class="carrier-scan-tag verified-aha" data-carrier-override="${escapeHtml(order.trackingCode)}" data-override-to="GHN" data-order-id="${escapeHtml(String(order.id || ''))}" data-order-code="${escapeHtml(order.code || '')}" title="Đã gán Ahamove (${order.carrierSource === 'manual' ? 'tay' : 'bill'}) — bấm để đổi lại GHN">Ahamove · ${order.carrierSource === 'manual' ? 'tay' : 'bill'}</button>`
+            : (order.carrier === 'GHN' && order.carrierScanStatus === 'done'
+              ? `<button type="button" class="carrier-scan-tag verified-ghn" data-carrier-override="${escapeHtml(order.trackingCode)}" data-override-to="Ahamove" data-order-id="${escapeHtml(String(order.id || ''))}" data-order-code="${escapeHtml(order.code || '')}" title="Đã xác nhận GHN — bấm để đổi sang Ahamove">GHN · ${order.carrierSource === 'manual' ? 'tay' : 'bill'}</button>`
+              : (order.carrier === 'GHN'
+                ? `<button type="button" class="carrier-scan-tag" data-carrier-override="${escapeHtml(order.trackingCode)}" data-override-to="Ahamove" data-order-id="${escapeHtml(String(order.id || ''))}" data-order-code="${escapeHtml(order.code || '')}" title="Bấm nếu bill gốc là Ahamove">${order.carrierScanStatus === 'unknown' ? 'Bill lỗi · Ahamove?' : 'Chờ quét · Ahamove?'}</button>`
+                : ''))
+        ) : ''}
+      </div>
     </div>
     <div class="order-meta-row">
       <span class="order-date">${escapeHtml(fmtDate(order.createdAt))}</span>
@@ -937,7 +948,50 @@ $('results').addEventListener('pointerover', event => {
   if (!button || button.contains(event.relatedTarget)) return;
   prepareOriginalOrder(button.dataset.printOriginal);
 });
+async function handleCarrierOverrideClick(btn) {
+  const trackingCode = btn.dataset.carrierOverride || '';
+  const targetCarrier = btn.dataset.overrideTo || '';
+  if (!trackingCode || !targetCarrier) return;
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Đang lưu…';
+  try {
+    const res = await fetch('/api/carrier/override', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        trackingCode,
+        carrier: targetCarrier,
+        orderId: btn.dataset.orderId || '',
+        orderCode: btn.dataset.orderCode || ''
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Không lưu được nhãn ĐVVC.');
+    const card = btn.closest('.order-card');
+    const pill = card?.querySelector('.carrier');
+    if (pill) pill.textContent = targetCarrier;
+    btn.dataset.overrideTo = targetCarrier === 'Ahamove' ? 'GHN' : 'Ahamove';
+    if (targetCarrier === 'Ahamove') {
+      btn.className = 'carrier-scan-tag verified-aha';
+      btn.textContent = 'Ahamove · tay';
+    } else {
+      btn.className = 'carrier-scan-tag verified-ghn';
+      btn.textContent = 'GHN · tay';
+    }
+    clientSearchCache.clear();
+    setStatus(`Đã gán ${trackingCode} → ${targetCarrier}.`, 'success');
+  } catch (err) {
+    btn.textContent = orig;
+    setStatus(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 $('results').addEventListener('click', event => {
+  const overrideBtn = event.target.closest('[data-carrier-override]');
+  if (overrideBtn) { handleCarrierOverrideClick(overrideBtn); return; }
   const originalButton = event.target.closest('[data-print-original]');
   if (originalButton) { printOriginalOrder(originalButton.dataset.printOriginal, originalButton); return; }
   const qrButton = event.target.closest('[data-print-qr]');

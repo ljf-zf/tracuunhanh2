@@ -916,7 +916,7 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
 }
 .carrier-grid{
   display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
+  grid-template-columns:repeat(2,minmax(0,1fr));
   gap:6px;
 }
 .carrier-opt{
@@ -989,3 +989,40 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
     grid-template-columns:repeat(2,minmax(0,1fr));
   }
 }
+
+/* === v16: Ahamove scan badge & quick 1-tap override === */
+.carrier-wrap{
+  display:flex;
+  flex-direction:column;
+  align-items:flex-end;
+  gap:4px;
+  flex-shrink:0;
+  max-width:48%;
+}
+.carrier-wrap .carrier{
+  max-width:100%;
+}
+.carrier-scan-tag{
+  border:1px solid #fed7aa;
+  background:#fff7ed;
+  color:#c2410c;
+  border-radius:7px;
+  padding:2px 6px;
+  font-size:10px;
+  font-weight:750;
+  line-height:1.2;
+  cursor:pointer;
+  white-space:nowrap;
+}
+.carrier-scan-tag.verified-aha{
+  border-color:#86efac;
+  background:#f0fdf4;
+  color:#15803d;
+}
+.carrier-scan-tag.verified-ghn{
+  border-color:#dbe5dd;
+  background:#f4f8f5;
+  color:#526157;
+}
+.carrier-scan-tag:active{transform:scale(.96)}
+.carrier-scan-tag:disabled{opacity:.6;cursor:wait}
