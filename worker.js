@@ -815,19 +815,34 @@ function orderMatchesQuery(order, normalizedQuery) {
 function orderHasExactCode(rawOrder, normalizedQuery) {
   return orderCodeCandidates(rawOrder).some(value => normalizeSearch(value) === normalizedQuery);
 }
+function carrierMatchesSelection(rawCarrier, selectedSet) {
+  if (!selectedSet || selectedSet.size === 0) return true;
+  const text = String(rawCarrier || '').trim();
+  const lower = text.toLowerCase();
+  if (!text || lower === 'chưa xác định' || lower === 'chờ đvvc') {
+    return selectedSet.has('chờ đvvc');
+  }
+  return selectedSet.has(lower);
+}
+
 async function searchOrders(request, env) {
   const startedAt = Date.now();
   const url = new URL(request.url);
   const query = String(url.searchParams.get('q') || url.searchParams.get('last4') || '').normalize('NFC').trim();
   const normalizedQuery = normalizeSearch(query);
-  if (normalizedQuery.length < 2) return json({ error: 'Nhập ít nhất 2 ký tự của mã đơn, mã vận đơn, SKU hoặc địa chỉ giao hàng.', code: 'QUERY_TOO_SHORT' }, 400);
+  const carriersRaw = String(url.searchParams.get('carriers') || '').trim();
+  const selectedCarriers = [...new Set(carriersRaw.split(',').map(s => s.trim()).filter(Boolean))];
+  const selectedCarrierSet = new Set(selectedCarriers.map(s => s.toLowerCase()));
+  const hasCarriers = selectedCarrierSet.size > 0;
+  const carriersKey = hasCarriers ? [...selectedCarrierSet].sort().join(',') : '';
+  if (!hasCarriers && normalizedQuery.length < 2) return json({ error: 'Nhập ít nhất 2 ký tự của mã đơn, mã vận đơn, SKU hoặc địa chỉ giao hàng.', code: 'QUERY_TOO_SHORT' }, 400);
   if (query.length > 100) return json({ error: 'Từ khóa quá dài.', code: 'QUERY_TOO_LONG' }, 400);
   const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'hot';
   const maxPages = Math.max(1, Math.min(MAX_PAGES_HARD_LIMIT, Number(env.MAX_PAGES || MAX_PAGES_DEFAULT)));
   const startPage = Math.max(1, Math.min(maxPages, Number(url.searchParams.get('startPage') || 1)));
   const batchSize = Math.max(1, Math.min(SEARCH_PAGE_CONCURRENCY, Number(url.searchParams.get('batchSize') || SEARCH_PAGE_CONCURRENCY)));
-  const exactIdentifier = /^[a-z0-9]{8,}$/.test(normalizedQuery.replace(/\s/g, ''));
-  const cacheKey = `${scope}:${normalizedQuery}`;
+  const exactIdentifier = normalizedQuery.length >= 2 && /^[a-z0-9]{8,}$/.test(normalizedQuery.replace(/\s/g, ''));
+  const cacheKey = hasCarriers ? `${scope}:${normalizedQuery}|c:${carriersKey}` : `${scope}:${normalizedQuery}`;
   const now = Date.now();
   if (startPage === 1) {
     const cached = cache.get(cacheKey);
@@ -863,7 +878,7 @@ async function searchOrders(request, env) {
 
     // Fast path 1: Try server-side Sapo query for code-like queries on startPage=1
     // Only returns early if Sapo actually filtered results (verified client-side); otherwise falls back seamlessly.
-    if (startPage === 1 && looksLikeServerQueryableCode(normalizedQuery) && Date.now() >= serverQueryUnsupportedUntil) {
+    if (startPage === 1 && normalizedQuery.length >= 2 && looksLikeServerQueryableCode(normalizedQuery) && Date.now() >= serverQueryUnsupportedUntil) {
       try {
         upstreamCalls++;
         const serverRes = await fetchOrdersPage(config, env, 1, scope, request.signal, query);
@@ -872,8 +887,10 @@ async function searchOrders(request, env) {
         for (const entry of serverRes.indexed) {
           const m = matchIndexedOrder(entry, normalizedQuery);
           if (m.matched) {
+            const mapped = mapOrder(entry.raw);
+            if (!carrierMatchesSelection(mapped.carrier, selectedCarrierSet)) continue;
             if (m.exact) serverExactFound = true;
-            serverMatches.push({ ...mapOrder(entry.raw), matchedBy: m.matchedBy });
+            serverMatches.push({ ...mapped, matchedBy: m.matchedBy });
           }
         }
         const verifiedFiltered =
@@ -884,6 +901,7 @@ async function searchOrders(request, env) {
           const data = {
             query,
             scope,
+            carriers: selectedCarriers,
             count: serverMatches.length,
             orders: serverMatches,
             scanned: serverRes.orders.length,
@@ -929,10 +947,17 @@ async function searchOrders(request, env) {
       scanned += result.orders.length;
       if (!firstTotal && result.total > 0) firstTotal = result.total;
       for (const entry of result.indexed) {
-        const m = matchIndexedOrder(entry, normalizedQuery);
-        if (m.matched) {
+        if (normalizedQuery.length >= 2) {
+          const m = matchIndexedOrder(entry, normalizedQuery);
+          if (!m.matched) continue;
+          const mapped = mapOrder(entry.raw);
+          if (!carrierMatchesSelection(mapped.carrier, selectedCarrierSet)) continue;
           if (exactIdentifier && m.exact) exactFound = true;
-          matchedOrders.push({ ...mapOrder(entry.raw), matchedBy: m.matchedBy });
+          matchedOrders.push({ ...mapped, matchedBy: m.matchedBy });
+        } else if (hasCarriers) {
+          const mapped = mapOrder(entry.raw);
+          if (!carrierMatchesSelection(mapped.carrier, selectedCarrierSet)) continue;
+          matchedOrders.push({ ...mapped, matchedBy: ['carrier'] });
         }
       }
       if (result.orders.length === 0 || result.orders.length < 100 || (firstTotal > 0 && page * 100 >= firstTotal)) {
@@ -992,6 +1017,7 @@ async function searchOrders(request, env) {
     const data = {
       query,
       scope,
+      carriers: selectedCarriers,
       count: matchedOrders.length,
       orders: matchedOrders,
       scanned,

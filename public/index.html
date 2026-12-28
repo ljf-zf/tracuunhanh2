@@ -22,7 +22,33 @@
     <section id="search-panel" class="hidden">
       <section class="search-card">
         <div class="eyebrow"></div>
-        <h2>Mã đơn, mã vận đơn hoặc SKU</h2>
+        <div class="search-card-head">
+          <h2>Mã đơn, mã vận đơn hoặc SKU</h2>
+          <button id="carrier-filter-btn" type="button" class="carrier-filter-btn" aria-expanded="false" aria-controls="carrier-panel"><span>ĐVVC</span><span id="carrier-filter-count" class="carrier-filter-count hidden">0</span><span class="carrier-caret" aria-hidden="true">▾</span></button>
+        </div>
+        <div id="carrier-panel" class="carrier-panel hidden" role="group" aria-label="Chọn đơn vị vận chuyển">
+          <div class="carrier-grid">
+            <label class="carrier-opt"><input type="checkbox" value="SPX"><span>SPX</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="SPX Instant"><span>SPX Instant</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="GHN"><span>GHN</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="GrabExpress"><span>GrabExpress</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="Green SM"><span>Green SM</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="be"><span>be</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="Ahamove"><span>Ahamove</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="J&amp;T"><span>J&amp;T</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="GHTK"><span>GHTK</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="Viettel Post"><span>Viettel Post</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="LEX"><span>LEX</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="Ninja Van"><span>Ninja Van</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="BEST"><span>BEST</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="VNPost"><span>VNPost</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="Chờ ĐVVC"><span>Chờ ĐVVC</span></label>
+          </div>
+          <div class="carrier-panel-actions">
+            <button id="carrier-clear-btn" type="button" class="carrier-clear-btn">Bỏ chọn</button>
+            <button id="carrier-apply-btn" type="button" class="carrier-apply-btn">Tìm kiếm</button>
+          </div>
+        </div>
         <p class="muted"></p>
         <form id="search-form" class="search-form">
           <section id="scanner-panel" class="scanner-panel hidden" aria-label="Quét mã QR">
@@ -31,7 +57,7 @@
           </section>
           <div class="input-wrap">
             <span aria-hidden="true">⌕</span>
-            <input id="last4" type="search" inputmode="text" maxlength="200" placeholder="Nhập mã đơn, vận đơn hoặc SKU..." autocomplete="off" aria-label="Mã đơn hoặc mã vận đơn" required>
+            <input id="last4" type="search" inputmode="text" maxlength="200" placeholder="Nhập mã đơn, vận đơn hoặc SKU..." autocomplete="off" aria-label="Mã đơn hoặc mã vận đơn">
             <button id="clear" type="button" class="clear-button" aria-label="Xóa">×</button>
           </div>
           <button id="custom-qr-button" class="custom-qr-button" type="button" aria-label="Tạo mã QR từ nội dung ô tìm kiếm" title="Tạo QR bất kỳ"><span>Tạo</span><span>QR</span></button>

@@ -605,17 +605,55 @@ async function printOriginalOrder(orderKey, button) {
   }
 }
 
+const selectedCarriers = new Set();
+function getSelectedCarriersParam() {
+  return [...selectedCarriers].sort().join(',');
+}
+function updateCarrierFilterUi() {
+  const btn = $('carrier-filter-btn');
+  const countEl = $('carrier-filter-count');
+  const n = selectedCarriers.size;
+  if (btn) btn.classList.toggle('has-selection', n > 0);
+  if (countEl) {
+    countEl.textContent = String(n);
+    countEl.classList.toggle('hidden', n === 0);
+  }
+}
+function closeCarrierPanel() {
+  const panel = $('carrier-panel');
+  const btn = $('carrier-filter-btn');
+  if (panel) panel.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+function toggleCarrierPanel() {
+  const panel = $('carrier-panel');
+  const btn = $('carrier-filter-btn');
+  if (!panel || !btn) return;
+  const willOpen = panel.classList.contains('hidden');
+  if (willOpen) {
+    panel.classList.remove('hidden', 'panel-drop-in');
+    void panel.offsetWidth;
+    panel.classList.add('panel-drop-in');
+    btn.setAttribute('aria-expanded', 'true');
+  } else {
+    closeCarrierPanel();
+  }
+}
+
 async function search(query, { force = false } = {}) {
   query = String(query || '').trim();
-  if (query.length < 2) { setStatus('Nhập ít nhất 2 ký tự để tra cứu.', 'error'); return; }
-  if (!force && query === lastQuery) return;
-  lastQuery = query;
+  const carriersParam = getSelectedCarriersParam();
+  const hasCarriers = selectedCarriers.size > 0;
+  if (!hasCarriers && query.length < 2) { setStatus('Nhập ít nhất 2 ký tự hoặc chọn ĐVVC để tra cứu.', 'error'); return; }
+  const searchKey = `${query}|c:${carriersParam}`;
+  if (!force && searchKey === lastQuery) return;
+  lastQuery = searchKey;
   const runId = ++activeSearchRun;
   if (activeController) activeController.abort();
   activeController = new AbortController();
   const signal = activeController.signal;
   const searchStarted = performance.now();
-  const cacheKey = `${activeScope}:${query.toLowerCase()}`;
+  const cacheKey = `${activeScope}:${query.toLowerCase()}|c:${carriersParam.toLowerCase()}`;
   const cachedEntry = !force ? clientSearchCache.get(cacheKey) : null;
   if (cachedEntry && cachedEntry.expires > Date.now()) {
     resultsSection.classList.remove('hidden');
@@ -639,6 +677,7 @@ async function search(query, { force = false } = {}) {
         startPage: String(nextPage),
         batchSize: nextPage === 1 ? '1' : '3'
       });
+      if (carriersParam) params.set('carriers', carriersParam);
       const requestStarted = performance.now();
       const response = await fetch(`/api/search?${params.toString()}`, {
         credentials: 'same-origin',
@@ -831,12 +870,48 @@ document.querySelectorAll('[data-scope]').forEach(button => button.addEventListe
   });
   lastQuery = '';
   const query = $('last4').value.trim();
-  if (query.length >= 2) search(query, { force:true });
+  if (query.length >= 2 || selectedCarriers.size > 0) search(query, { force:true });
   else {
     resultsSection.classList.add('hidden');
     setStatus(activeScope === 'all' ? 'Chế độ tất cả đơn hàng.' : 'Chế độ đơn hỏa tốc.');
   }
 }));
+
+$('carrier-filter-btn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleCarrierPanel();
+});
+$('carrier-panel')?.addEventListener('change', (e) => {
+  const cb = e.target;
+  if (!cb || cb.type !== 'checkbox') return;
+  if (cb.checked) selectedCarriers.add(cb.value);
+  else selectedCarriers.delete(cb.value);
+  updateCarrierFilterUi();
+});
+$('carrier-clear-btn')?.addEventListener('click', () => {
+  selectedCarriers.clear();
+  document.querySelectorAll('#carrier-panel input[type="checkbox"]').forEach(cb => { cb.checked = false; });
+  updateCarrierFilterUi();
+  lastQuery = '';
+});
+$('carrier-apply-btn')?.addEventListener('click', () => {
+  closeCarrierPanel();
+  const query = $('last4').value.trim();
+  if (query.length >= 2 || selectedCarriers.size > 0) {
+    search(query, { force: true });
+  } else {
+    resultsSection.classList.add('hidden');
+    setStatus('Chọn ít nhất 1 ĐVVC hoặc nhập từ khóa để tìm.');
+  }
+});
+document.addEventListener('click', (e) => {
+  const panel = $('carrier-panel');
+  const btn = $('carrier-filter-btn');
+  if (!panel || panel.classList.contains('hidden')) return;
+  if (!panel.contains(e.target) && !btn?.contains(e.target)) {
+    closeCarrierPanel();
+  }
+});
 
 $('search-form').addEventListener('submit', event => { event.preventDefault(); search($('last4').value.trim(), { force:true }); });
 $('last4').addEventListener('input', event => {
