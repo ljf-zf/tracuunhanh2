@@ -597,17 +597,30 @@ async function handleRespondCancelOrder(request, env) {
     url.searchParams.set('ids', orderId);
     url.searchParams.set('operation', operation);
 
-    const putHeaders = { ...config.headers, accept: 'application/json' };
+    const putHeaders = {
+      ...config.headers,
+      accept: 'application/json',
+      origin: config.origin,
+      referer: `${config.origin}/home/orders`,
+    };
     const response = await fetch(url, {
       method: 'PUT',
       headers: putHeaders,
     });
     const text = await response.text().catch(() => '');
     let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch { data = text.slice(0, 300); }
+    try { data = text ? JSON.parse(text) : null; } catch { data = text.slice(0, 400); }
     if (!response.ok) {
-      const msg = (data && typeof data === 'object' && (data.message || data.error || data.detail)) || `Sapo trả lỗi HTTP ${response.status}.`;
-      return json({ ok: false, status: response.status, error: String(msg), data }, response.status >= 400 && response.status < 600 ? response.status : 502);
+      let msg = '';
+      if (data && typeof data === 'object') {
+        const cand = data.message ?? data.error ?? data.detail ?? data.errors ?? data;
+        msg = typeof cand === 'string' ? cand : JSON.stringify(cand);
+      } else if (typeof data === 'string' && data.trim()) {
+        msg = data.trim();
+      }
+      if (!msg) msg = `Sapo trả lỗi HTTP ${response.status}.`;
+      else msg = `HTTP ${response.status}: ${msg.slice(0, 260)}`;
+      return json({ ok: false, status: response.status, error: msg, data }, response.status >= 400 && response.status < 600 ? response.status : 502);
     }
     cancelOrdersCache = { expires: 0, payload: null };
     return json({ ok: true, orderId, operation, data });

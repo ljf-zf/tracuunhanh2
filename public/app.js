@@ -1773,7 +1773,10 @@ document.addEventListener('click', event => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || `Không thể ${label.toLowerCase()} đơn.`);
+        const errMsg = typeof data.error === 'string'
+          ? data.error
+          : (data.error ? JSON.stringify(data.error) : `Không thể ${label.toLowerCase()} đơn.`);
+        throw new Error(errMsg);
       }
       expandedOrderId = '';
       cancelOrders = cancelOrders.filter(o => String(o.orderId || o.id || '') !== oid);
