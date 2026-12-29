@@ -622,6 +622,10 @@ async function handleRespondCancelOrder(request, env) {
       else msg = `HTTP ${response.status}: ${msg.slice(0, 260)}`;
       return json({ ok: false, status: response.status, error: msg, data }, response.status >= 400 && response.status < 600 ? response.status : 502);
     }
+    // 200 nhưng không phải JSON (trang đăng nhập...) thì không được báo thành công
+    if (typeof data === 'string' && data.trim().startsWith('<')) {
+      return json({ ok: false, error: 'Sapo trả trang HTML thay vì kết quả; kiểm tra lại token trên PC TV.' }, 502);
+    }
     cancelOrdersCache = { expires: 0, payload: null };
     return json({ ok: true, orderId, operation, data });
   } catch (err) {
@@ -3294,10 +3298,11 @@ export class NhapHangStore {
       const nowMs = Date.now();
       const leaseMs = 60 * 1000;
       // v24: auto-expire stale scan jobs older than 3 days so old orders never spam Sapo
-      const staleCutoff = nowMs - 3 * 86400 * 1000;
+      // Tuổi đơn tính theo mã đơn (yymmdd, giờ VN); updated_at bị làm mới mỗi lần lease
+      const staleDay = new Date(nowMs + 7 * 3600 * 1000 - 3 * 86400 * 1000).toISOString().slice(2, 10).replace(/-/g, '');
       this.sql.exec(
-        "UPDATE carrier_scan SET status = 'unknown', updated_at = ? WHERE status IN ('pending','leased') AND updated_at < ?",
-        nowMs, staleCutoff
+        "UPDATE carrier_scan SET status = 'unknown', updated_at = ? WHERE status IN ('pending','leased') AND order_code GLOB '[0-9][0-9][0-9][0-9][0-9][0-9]*' AND substr(order_code, 1, 6) < ?",
+        nowMs, staleDay
       );
       const rows = this.sql.exec(
         "SELECT tracking_code, order_id, order_code, attempts FROM carrier_scan WHERE (status = 'pending' OR (status = 'leased' AND (lease_until IS NULL OR lease_until < ?))) AND attempts < 5 ORDER BY updated_at DESC LIMIT ?",
