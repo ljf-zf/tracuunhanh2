@@ -1785,7 +1785,11 @@ document.addEventListener('click', event => {
       cancelOrders = cancelOrders.filter(o => String(o.orderId || o.id || '') !== oid);
       updateCancelBadge(cancelOrders.length);
       renderCancelList();
-      setStatus(`Đã ${op === 'ACCEPT' ? 'đồng ý hủy' : 'từ chối hủy'} đơn ${code}.`, 'ok');
+      const doneMsg = `Đã ${op === 'ACCEPT' ? 'đồng ý hủy' : 'từ chối hủy'} đơn ${code}.`;
+      setStatus(doneMsg, 'ok');
+      if (typeof window.__showCancelToast === 'function') {
+        window.__showCancelToast(doneMsg, op === 'ACCEPT' ? 'accept' : 'reject');
+      }
     } catch (err) {
       opBtn.disabled = false;
       setStatus(`Lỗi phản hồi hủy đơn ${code}: ${err?.message || err}`, 'error');
@@ -1808,18 +1812,675 @@ document.addEventListener('click', event => {
 })();
 
 
-// === v25: Toggle stickman duel visibility based on search input value ===
-(function initStickmanDuelToggle() {
-  const input = $('last4');
-  const wrap = input?.closest('.input-wrap');
-  const clearBtn = $('clear');
-  if (!input || !wrap) return;
-  const sync = () => {
-    wrap.classList.toggle('has-value', Boolean(String(input.value || '').trim()));
+
+// === v26: Toast helper for cancel-request responses ===
+window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
+  const host = $('cancel-toast-host');
+  if (!host) return;
+  const el = document.createElement('div');
+  el.className = `cancel-toast ${kind === 'accept' ? 'accept' : 'reject'}`;
+  const icon = kind === 'accept' ? '✓' : '🛡';
+  el.innerHTML = `<span>${icon} ${escapeHtml(String(message || ''))}</span><span class="cancel-toast-close" aria-hidden="true">×</span>`;
+  const dismiss = () => {
+    if (el.dataset.closing) return;
+    el.dataset.closing = '1';
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 220);
   };
-  input.addEventListener('input', sync);
-  input.addEventListener('change', sync);
-  input.addEventListener('blur', sync);
-  if (clearBtn) clearBtn.addEventListener('click', () => setTimeout(sync, 0));
-  sync();
+  el.addEventListener('click', dismiss);
+  host.appendChild(el);
+  setTimeout(dismiss, 3400);
+};
+
+// === v26: Cinema-grade Interactive Stickman Duel with UI Spring Physics ===
+(function initInteractiveStickmanCinema() {
+  const canvas = $('duel-canvas');
+  const input = $('last4');
+  if (!canvas || !input) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  let W = window.innerWidth;
+  let H = window.innerHeight;
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  // Check paused state: when user focuses or types in search input, both fighters leap & cling to left/right phone edges!
+  let paused = false;
+  function syncPaused() {
+    const active = document.activeElement === input || Boolean(String(input.value || '').trim());
+    if (active && !paused) {
+      paused = true;
+      // Launch both fighters toward screen walls!
+      left.state = 'wall_leap';
+      left.vx = -Math.max(320, (left.x - 16) * 2.4);
+      left.vy = -260;
+      right.state = 'wall_leap';
+      right.vx = Math.max(320, (W - 16 - right.x) * 2.4);
+      right.vy = -260;
+      spawnDust(left.x, left.y, 6);
+      spawnDust(right.x, right.y, 6);
+    } else if (!active && paused) {
+      paused = false;
+      // Jump back into arena!
+      const p = pickArenaCenter();
+      left.state = 'air';
+      left.vx = Math.max(220, (p.x - 50 - left.x) * 1.9);
+      left.vy = -220;
+      right.state = 'air';
+      right.vx = -Math.max(220, (right.x - (p.x + 50)) * 1.9);
+      right.vy = -220;
+      nextChoreoAt = t + 0.55;
+    }
+  }
+  input.addEventListener('focus', syncPaused);
+  input.addEventListener('blur', () => setTimeout(syncPaused, 80));
+  input.addEventListener('input', syncPaused);
+  const clearBtn = $('clear');
+  if (clearBtn) clearBtn.addEventListener('click', () => setTimeout(syncPaused, 20));
+
+  // Tracked UI elements with spring physics (dip, wobble, tilt)
+  const selectors = ['#cancel-filter-btn', '#carrier-filter-btn', '.input-wrap', '#custom-qr-button', '#scan-button'];
+  const springs = new Map();
+  let platforms = [];
+
+  function getSpring(el) {
+    let s = springs.get(el);
+    if (!s) {
+      s = { x: 0, vx: 0, y: 0, vy: 0, r: 0, vr: 0, flash: 0, dirty: false };
+      springs.set(el, s);
+    }
+    return s;
+  }
+
+  function impulseEl(el, ix, iy, torque = 0, flash = 0) {
+    if (!el) return;
+    // Keep search input rock-solid while user is actively typing
+    if (paused && el.classList && el.classList.contains('input-wrap')) return;
+    const s = getSpring(el);
+    s.vx += ix;
+    s.vy += iy;
+    s.vr += torque;
+    if (flash > s.flash) s.flash = flash;
+    s.dirty = true;
+  }
+
+  function updatePlatforms() {
+    platforms = [];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12 || r.bottom < 0 || r.top > H) continue;
+      platforms.push({
+        el, sel,
+        x: r.left, y: r.top, w: r.width, h: r.height,
+        cx: r.left + r.width / 2,
+        top: r.top, bottom: r.bottom,
+        isInput: sel === '.input-wrap'
+      });
+    }
+  }
+
+  function stepSprings(dt) {
+    const k = 190, d = 14;
+    for (const [el, s] of springs.entries()) {
+      if (!s.dirty) continue;
+      s.vx += (-k * s.x - d * s.vx) * dt;
+      s.vy += (-k * s.y - d * s.vy) * dt;
+      s.vr += (-k * s.r - d * s.vr) * dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.r += s.vr * dt;
+      s.flash = Math.max(0, s.flash - dt * 2.8);
+
+      const settled = Math.abs(s.x) < 0.08 && Math.abs(s.vx) < 0.3 &&
+                      Math.abs(s.y) < 0.08 && Math.abs(s.vy) < 0.3 &&
+                      Math.abs(s.r) < 0.04 && Math.abs(s.vr) < 0.2 && s.flash < 0.01;
+      if (settled) {
+        s.x = s.y = s.r = s.vx = s.vy = s.vr = s.flash = 0;
+        s.dirty = false;
+        el.style.transform = '';
+        el.style.filter = '';
+      } else {
+        const cx = Math.max(-7, Math.min(7, s.x));
+        const cy = Math.max(-8, Math.min(10, s.y));
+        const cr = Math.max(-6, Math.min(6, s.r));
+        el.style.transform = `translate3d(${cx.toFixed(2)}px, ${cy.toFixed(2)}px, 0) rotate(${cr.toFixed(2)}deg)`;
+        if (s.flash > 0.02) {
+          el.style.filter = `brightness(${(1 + s.flash * 0.16).toFixed(2)})`;
+        } else {
+          el.style.filter = '';
+        }
+      }
+    }
+  }
+
+  function pickArenaCenter() {
+    const iw = platforms.find(p => p.isInput);
+    if (iw) return { x: iw.cx, y: iw.top };
+    return { x: W * 0.5, y: H * 0.35 };
+  }
+
+  // Particles, waves, magic orbs, afterimages
+  const particles = [];
+  const projectiles = [];
+  const rings = [];
+  const afterimages = [];
+  let hitstop = 0;
+  let t = 0;
+
+  function spawnSparks(x, y, color = '#fbbf24', count = 12) {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 70 + Math.random() * 210;
+      particles.push({
+        x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 40,
+        life: 0.22 + Math.random() * 0.25, max: 0.45, color, r: 1.4 + Math.random() * 1.8, kind: 'spark'
+      });
+    }
+  }
+  function spawnDust(x, y, count = 6) {
+    for (let i = 0; i < count; i++) {
+      particles.push({
+        x: x + (Math.random() - 0.5) * 12, y: y - 2,
+        vx: (Math.random() - 0.5) * 60, vy: -18 - Math.random() * 35,
+        life: 0.28 + Math.random() * 0.22, max: 0.5, color: '#cbd5e1', r: 2.2 + Math.random() * 2.5, kind: 'dust'
+      });
+    }
+  }
+  function spawnRing(x, y, color = '#fbbf24', maxR = 32) {
+    rings.push({ x, y, r: 4, maxR, life: 0.32, max: 0.32, color });
+  }
+
+  function makeFighter(side, color, scarfColor) {
+    const startX = side < 0 ? W * 0.35 : W * 0.65;
+    return {
+      side, color, scarfColor,
+      x: startX, y: 180, vx: 0, vy: 0,
+      facing: side < 0 ? 1 : -1,
+      state: 'idle', // idle, run, crouch, flip, slash, cast, shield, dash, wall_leap, wall_cling, air
+      stateTimer: 0,
+      grounded: null,
+      swordAngle: side < 0 ? -0.5 : -0.5,
+      flipAngle: 0,
+      shieldAlpha: 0,
+      chargeAlpha: 0,
+      scarf: Array.from({ length: 5 }, (_, i) => ({ x: startX - i * 4, y: 160 }))
+    };
+  }
+
+  const left = makeFighter(-1, '#166534', '#22c55e');
+  const right = makeFighter(1, '#b45309', '#f59e0b');
+  let nextChoreoAt = 0.6;
+  let choreoIndex = 0;
+
+  // Pick a random cinematic beat
+  function triggerNextMove() {
+    if (paused || !platforms.length) return;
+    const moves = ['clash_duel', 'platform_leap', 'slash_wave', 'magic_orb', 'flip_strike', 'blink_ambush', 'crouch_sweep', 'high_ground'];
+    const move = moves[Math.floor(Math.random() * moves.length)];
+    choreoIndex++;
+    const iw = platforms.find(p => p.isInput) || platforms[0];
+    const upper = platforms.filter(p => !p.isInput && p.top < iw.top - 10);
+
+    if (move === 'clash_duel') {
+      const tx = iw.cx;
+      left.state = 'run'; left.facing = 1; left.vx = (tx - 18 - left.x) * 2.8;
+      right.state = 'run'; right.facing = -1; right.vx = (tx + 18 - right.x) * 2.8;
+      setTimeout(() => {
+        if (paused) return;
+        left.state = 'slash'; left.stateTimer = 0.34;
+        right.state = 'slash'; right.stateTimer = 0.34;
+        const cx = (left.x + right.x) / 2, cy = Math.min(left.y, right.y) - 18;
+        spawnSparks(cx, cy, '#facc15', 14);
+        spawnRing(cx, cy, '#fbbf24', 34);
+        hitstop = 0.055;
+        impulseEl(iw.el, 0, 55, (cx - iw.cx) * 0.08, 0.55);
+        left.vx = -110; right.vx = 110;
+      }, 280);
+      nextChoreoAt = t + 1.15;
+    } else if (move === 'platform_leap' && upper.length) {
+      const plat = upper[Math.floor(Math.random() * upper.length)];
+      const jumper = Math.random() < 0.5 ? left : right;
+      const dx = plat.cx - jumper.x;
+      jumper.state = 'flip'; jumper.stateTimer = 0.62;
+      jumper.facing = dx >= 0 ? 1 : -1;
+      jumper.vx = Math.max(-280, Math.min(280, dx * 2.2));
+      jumper.vy = -340;
+      jumper.grounded = null;
+      spawnDust(jumper.x, jumper.y, 7);
+      nextChoreoAt = t + 1.3;
+    } else if (move === 'high_ground' && upper.length) {
+      // Both leap to different buttons!
+      const p1 = upper[0];
+      const p2 = upper[upper.length - 1] || iw;
+      left.state = 'flip'; left.stateTimer = 0.55; left.vx = (p1.cx - left.x) * 2.1; left.vy = -330; left.grounded = null;
+      right.state = 'flip'; right.stateTimer = 0.55; right.vx = (p2.cx - right.x) * 2.1; right.vy = -310; right.grounded = null;
+      spawnDust(left.x, left.y, 6); spawnDust(right.x, right.y, 6);
+      nextChoreoAt = t + 1.45;
+    } else if (move === 'slash_wave') {
+      const caster = Math.random() < 0.5 ? left : right;
+      const target = caster === left ? right : left;
+      const dir = target.x >= caster.x ? 1 : -1;
+      caster.facing = dir; caster.state = 'slash'; caster.stateTimer = 0.36;
+      projectiles.push({
+        kind: 'wave', x: caster.x + dir * 18, y: caster.y - 20, vx: dir * 320, vy: 0,
+        color: caster.scarfColor, owner: caster, life: 1.2
+      });
+      // Target crouches or flips over it!
+      setTimeout(() => {
+        if (paused) return;
+        if (Math.random() < 0.55) {
+          target.state = 'flip'; target.stateTimer = 0.52; target.vy = -270; target.grounded = null;
+        } else {
+          target.state = 'crouch'; target.stateTimer = 0.42;
+        }
+      }, 140);
+      nextChoreoAt = t + 1.25;
+    } else if (move === 'magic_orb') {
+      const caster = Math.random() < 0.5 ? left : right;
+      const target = caster === left ? right : left;
+      const dir = target.x >= caster.x ? 1 : -1;
+      caster.facing = dir; caster.state = 'cast'; caster.stateTimer = 0.45; caster.chargeAlpha = 1;
+      setTimeout(() => {
+        if (paused) return;
+        projectiles.push({
+          kind: 'orb', x: caster.x + dir * 16, y: caster.y - 20, vx: dir * 280, vy: -10,
+          color: caster.scarfColor, owner: caster, life: 1.4
+        });
+        target.state = 'shield'; target.stateTimer = 0.55; target.shieldAlpha = 1;
+        target.facing = -dir;
+      }, 240);
+      nextChoreoAt = t + 1.5;
+    } else if (move === 'flip_strike') {
+      const atk = Math.random() < 0.5 ? left : right;
+      const def = atk === left ? right : left;
+      const dir = def.x >= atk.x ? 1 : -1;
+      atk.facing = dir; atk.state = 'flip'; atk.stateTimer = 0.58;
+      atk.vx = dir * Math.min(260, Math.abs(def.x - atk.x) * 1.9);
+      atk.vy = -310; atk.grounded = null;
+      def.state = 'shield'; def.stateTimer = 0.6; def.shieldAlpha = 0.9;
+      nextChoreoAt = t + 1.2;
+    } else if (move === 'blink_ambush') {
+      const blinker = Math.random() < 0.5 ? left : right;
+      const foe = blinker === left ? right : left;
+      for (let i = 0; i < 4; i++) {
+        afterimages.push({ x: blinker.x + (foe.x - blinker.x) * (i / 4), y: blinker.y - 16, color: blinker.scarfColor, life: 0.25 + i * 0.05 });
+      }
+      const newDir = foe.x >= blinker.x ? 1 : -1;
+      blinker.x = Math.max(24, Math.min(W - 24, foe.x + newDir * 44));
+      blinker.y = foe.y;
+      blinker.facing = -newDir;
+      blinker.state = 'slash'; blinker.stateTimer = 0.35;
+      foe.state = 'crouch'; foe.stateTimer = 0.35;
+      spawnRing(blinker.x, blinker.y - 16, blinker.scarfColor, 26);
+      nextChoreoAt = t + 1.1;
+    } else {
+      // crouch_sweep
+      const atk = Math.random() < 0.5 ? left : right;
+      const def = atk === left ? right : left;
+      const dir = def.x >= atk.x ? 1 : -1;
+      atk.facing = dir; atk.state = 'crouch'; atk.stateTimer = 0.42; atk.vx = dir * 210;
+      def.state = 'flip'; def.stateTimer = 0.48; def.vy = -250; def.grounded = null;
+      spawnDust(atk.x, atk.y, 7);
+      nextChoreoAt = t + 1.05;
+    }
+  }
+
+  function stepFighter(f, dt) {
+    // Wall cling pose when paused (search input active)
+    if (paused) {
+      const targetWallX = f.side < 0 ? 11 : W - 11;
+      if (f.state === 'wall_cling') {
+        f.x = targetWallX;
+        f.vx = 0; f.vy = 0;
+        f.facing = f.side < 0 ? 1 : -1;
+      } else {
+        f.vy += 880 * dt;
+        f.x += f.vx * dt;
+        f.y += f.vy * dt;
+        if ((f.side < 0 && f.x <= targetWallX + 4) || (f.side > 0 && f.x >= targetWallX - 4)) {
+          f.x = targetWallX;
+          f.vx = 0; f.vy = 0;
+          f.y = Math.max(96, Math.min(H * 0.48, f.y));
+          f.state = 'wall_cling';
+          spawnDust(f.x, f.y, 5);
+        }
+      }
+    } else {
+      const prevY = f.y;
+      if (f.stateTimer > 0) {
+        f.stateTimer -= dt;
+        if (f.stateTimer <= 0 && f.state !== 'wall_cling') f.state = 'idle';
+      }
+      if (f.state === 'flip') f.flipAngle += f.facing * dt * 13;
+      else f.flipAngle *= 0.8;
+
+      f.shieldAlpha = Math.max(0, f.shieldAlpha - dt * 2.1);
+      f.chargeAlpha = Math.max(0, f.chargeAlpha - dt * 2.4);
+
+      f.vy += 940 * dt;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.vx *= (f.grounded ? 0.88 : 0.985);
+
+      // Keep inside viewport margins
+      if (f.x < 18) { f.x = 18; f.vx = Math.abs(f.vx) * 0.6; }
+      if (f.x > W - 18) { f.x = W - 18; f.vx = -Math.abs(f.vx) * 0.6; }
+
+      // Collide with top edges of tracked UI platforms
+      let landed = null;
+      if (f.vy >= 0) {
+        for (const p of platforms) {
+          if (f.x >= p.x + 4 && f.x <= p.x + p.w - 4 && prevY <= p.top + 8 && f.y >= p.top) {
+            f.y = p.top;
+            if (!f.grounded && f.vy > 120) {
+              const offset = (f.x - p.cx) / Math.max(20, p.w * 0.5);
+              impulseEl(p.el, f.vx * 0.08, Math.min(95, f.vy * 0.24), offset * 28, 0.2);
+              spawnDust(f.x, f.y, 5);
+            }
+            f.vy = 0;
+            landed = p;
+            break;
+          }
+        }
+      }
+      f.grounded = landed;
+
+      // Safety floor so they never fall off screen
+      const iw = platforms.find(p => p.isInput);
+      const floorY = iw ? iw.top : H * 0.4;
+      if (f.y > floorY + 26) {
+        f.y = floorY;
+        f.vy = 0;
+        f.x = Math.max(40, Math.min(W - 40, iw ? iw.cx + f.side * 45 : W * 0.5 + f.side * 45));
+      }
+    }
+
+    // Update flowing multi-segment scarf
+    const headX = f.x;
+    const headY = f.y - (f.state === 'crouch' ? 21 : 28);
+    f.scarf[0].x = headX - f.facing * 2;
+    f.scarf[0].y = headY + 2;
+    for (let i = 1; i < f.scarf.length; i++) {
+      const prev = f.scarf[i - 1];
+      const cur = f.scarf[i];
+      const sway = Math.sin(t * 9 + i * 0.8 + f.side) * 1.4;
+      cur.x += (prev.x - f.facing * 4.5 - cur.x) * 0.42;
+      cur.y += (prev.y + sway - cur.y) * 0.42;
+    }
+  }
+
+  function drawFighter(f) {
+    ctx.save();
+    // Scarf behind body
+    ctx.beginPath();
+    ctx.moveTo(f.scarf[0].x, f.scarf[0].y);
+    for (let i = 1; i < f.scarf.length; i++) ctx.lineTo(f.scarf[i].x, f.scarf[i].y);
+    ctx.strokeStyle = f.scarfColor;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    ctx.translate(f.x, f.y - 16);
+    if (Math.abs(f.flipAngle) > 0.05) ctx.rotate(f.flipAngle);
+    else if (f.state === 'run') ctx.rotate(f.facing * 0.16);
+    else if (f.state === 'wall_cling') ctx.rotate(f.side < 0 ? -0.08 : 0.08);
+
+    const dir = f.facing;
+    const crouch = f.state === 'crouch' ? 7 : 0;
+    const headY = -12 + crouch;
+    const hipY = 4 + crouch * 0.45;
+    const runSwing = Math.abs(f.vx) > 20 ? Math.sin(t * 18) * 6 : Math.sin(t * 4 + f.side) * 1.2;
+
+    // Legs
+    ctx.strokeStyle = f.color;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (f.state === 'wall_cling') {
+      const dangle = Math.sin(t * 3 + f.side) * 2.5;
+      ctx.moveTo(0, hipY); ctx.lineTo(-dir * 3, 12); ctx.lineTo(-dir * 4 + dangle, 18);
+      ctx.moveTo(0, hipY); ctx.lineTo(dir * 3, 11); ctx.lineTo(dir * 1 + dangle * 0.5, 17);
+    } else if (f.state === 'crouch') {
+      ctx.moveTo(0, hipY); ctx.lineTo(dir * 7, 11); ctx.lineTo(dir * 11, 16);
+      ctx.moveTo(0, hipY); ctx.lineTo(-dir * 8, 12); ctx.lineTo(-dir * 12, 16);
+    } else {
+      ctx.moveTo(0, hipY); ctx.lineTo(runSwing, 16);
+      ctx.moveTo(0, hipY); ctx.lineTo(-runSwing, 16);
+    }
+    ctx.stroke();
+
+    // Torso
+    ctx.beginPath();
+    ctx.moveTo(0, headY + 4);
+    ctx.lineTo(0, hipY);
+    ctx.stroke();
+
+    // Head
+    ctx.fillStyle = f.color;
+    ctx.beginPath();
+    ctx.arc(0, headY, 4.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Off-hand
+    ctx.beginPath();
+    ctx.moveTo(0, headY + 7);
+    if (f.state === 'wall_cling') ctx.lineTo(-dir * 9, headY - 1);
+    else ctx.lineTo(-dir * 8, headY + 12);
+    ctx.stroke();
+
+    // Sword arm + blade
+    const swing = f.state === 'slash' ? Math.sin(t * 26) * 0.9 + 0.5
+      : f.state === 'cast' ? -0.3
+      : f.state === 'wall_cling' ? -1.1
+      : -0.45 + Math.sin(t * 5 + f.side) * 0.1;
+
+    ctx.save();
+    ctx.translate(0, headY + 7);
+    ctx.rotate(dir * swing);
+    ctx.strokeStyle = f.color;
+    ctx.lineWidth = 2.3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(dir * 9, 0);
+    ctx.stroke();
+    // Hilt
+    ctx.strokeStyle = f.color;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(dir * 9, -3.5);
+    ctx.lineTo(dir * 9, 3.5);
+    ctx.stroke();
+    // Blade
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(dir * 9, 0);
+    ctx.lineTo(dir * 30, -3);
+    ctx.stroke();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(dir * 11, -0.5);
+    ctx.lineTo(dir * 29, -3);
+    ctx.stroke();
+    ctx.restore();
+
+    // Energy shield bubble
+    if (f.shieldAlpha > 0.04) {
+      ctx.beginPath();
+      ctx.arc(0, -1, 20, 0, Math.PI * 2);
+      ctx.strokeStyle = f.scarfColor;
+      ctx.globalAlpha = f.shieldAlpha;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.fillStyle = f.scarfColor;
+      ctx.globalAlpha = f.shieldAlpha * 0.18;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // Charge aura
+    if (f.chargeAlpha > 0.04) {
+      ctx.beginPath();
+      ctx.arc(dir * 15, headY + 7, 7 + Math.sin(t * 32) * 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = f.scarfColor;
+      ctx.globalAlpha = f.chargeAlpha * 0.7;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+  }
+
+  let lastTs = performance.now();
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (document.hidden) { lastTs = now; return; }
+    let dt = Math.min(0.033, Math.max(0.001, (now - lastTs) / 1000));
+    lastTs = now;
+
+    if (hitstop > 0) {
+      hitstop -= dt;
+      dt *= 0.12;
+    }
+    t += dt;
+
+    updatePlatforms();
+    if (!paused && t >= nextChoreoAt) triggerNextMove();
+
+    stepFighter(left, dt);
+    stepFighter(right, dt);
+    stepSprings(dt);
+
+    // Clear transparent overlay canvas
+    ctx.clearRect(0, 0, W, H);
+
+    // Afterimages
+    for (let i = afterimages.length - 1; i >= 0; i--) {
+      const a = afterimages[i];
+      a.life -= dt;
+      if (a.life <= 0) { afterimages.splice(i, 1); continue; }
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, a.life * 1.4);
+      ctx.fillStyle = a.color;
+      ctx.beginPath();
+      ctx.arc(a.x, a.y - 10, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(a.x - 1.5, a.y - 5, 3, 18);
+      ctx.restore();
+    }
+
+    // Projectiles (slash waves & magic orbs)
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const pr = projectiles[i];
+      pr.life -= dt;
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+      const foe = pr.owner === left ? right : left;
+      const hitFoe = Math.hypot(pr.x - foe.x, pr.y - (foe.y - 16)) < 20;
+
+      // Subtle impulse on UI buttons crossed by magic!
+      for (const p of platforms) {
+        if (pr.x >= p.x && pr.x <= p.x + p.w && pr.y >= p.top - 10 && pr.y <= p.bottom + 6) {
+          impulseEl(p.el, pr.vx * 0.04, 8, 0, 0.25);
+        }
+      }
+
+      if (hitFoe || pr.life <= 0 || pr.x < -30 || pr.x > W + 30) {
+        if (hitFoe) {
+          spawnSparks(pr.x, pr.y, pr.color, 16);
+          spawnRing(pr.x, pr.y, pr.color, 34);
+          foe.vx += Math.sign(pr.vx) * 140;
+          hitstop = 0.045;
+        }
+        projectiles.splice(i, 1);
+        continue;
+      }
+
+      ctx.save();
+      if (pr.kind === 'wave') {
+        ctx.translate(pr.x, pr.y);
+        ctx.scale(Math.sign(pr.vx), 1);
+        ctx.strokeStyle = pr.color;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(-6, 0, 14, -Math.PI * 0.45, Math.PI * 0.45);
+        ctx.stroke();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = pr.color;
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Fighters
+    drawFighter(left);
+    drawFighter(right);
+
+    // Rings
+    for (let i = rings.length - 1; i >= 0; i--) {
+      const rg = rings[i];
+      rg.life -= dt;
+      if (rg.life <= 0) { rings.splice(i, 1); continue; }
+      const p = 1 - rg.life / rg.max;
+      ctx.save();
+      ctx.globalAlpha = 1 - p;
+      ctx.strokeStyle = rg.color;
+      ctx.lineWidth = 2.4 * (1 - p) + 0.6;
+      ctx.beginPath();
+      ctx.arc(rg.x, rg.y, rg.maxR * p, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) { particles.splice(i, 1); continue; }
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      if (pt.kind === 'spark') pt.vy += 420 * dt;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, pt.life / pt.max);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Initial placement on top of search box
+  setTimeout(() => {
+    updatePlatforms();
+    const p = pickArenaCenter();
+    left.x = p.x - 52; left.y = p.y;
+    right.x = p.x + 52; right.y = p.y;
+    syncPaused();
+    requestAnimationFrame(loop);
+  }, 120);
 })();
