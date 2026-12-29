@@ -23,8 +23,21 @@
       <section class="search-card">
         <div class="eyebrow"></div>
         <div class="search-card-head">
-          <h2>Mã đơn, MVĐ hoặc SKU</h2>
-          <button id="carrier-filter-btn" type="button" class="carrier-filter-btn" aria-expanded="false" aria-controls="carrier-panel"><span>ĐVVC</span><span id="carrier-filter-count" class="carrier-filter-count hidden">0</span><span class="carrier-caret" aria-hidden="true">▾</span></button>
+          <h2>Mã đơn, mã vận đơn hoặc SKU</h2>
+          <div class="search-card-controls">
+            <button id="cancel-filter-btn" type="button" class="cancel-filter-btn" aria-expanded="false" aria-controls="cancel-panel" aria-label="Đơn yêu cầu hủy" title="Đơn yêu cầu hủy">
+              <span class="cancel-btn-icon" aria-hidden="true">↩</span>
+              <span id="cancel-filter-count" class="cancel-filter-count hidden">0</span>
+            </button>
+            <button id="carrier-filter-btn" type="button" class="carrier-filter-btn" aria-expanded="false" aria-controls="carrier-panel"><span>ĐVVC</span><span id="carrier-filter-count" class="carrier-filter-count hidden">0</span><span class="carrier-caret" aria-hidden="true">▾</span></button>
+          </div>
+        </div>
+        <div id="cancel-panel" class="cancel-panel hidden" role="region" aria-label="Danh sách đơn yêu cầu hủy">
+          <div class="cancel-panel-head">
+            <span class="cancel-panel-title">Yêu cầu huỷ đơn</span>
+            <button id="cancel-refresh-btn" type="button" class="cancel-refresh-btn" title="Tải lại">↻ Tải lại</button>
+          </div>
+          <div id="cancel-list" class="cancel-list"><p class="cancel-empty">Đang tải...</p></div>
         </div>
         <div id="carrier-panel" class="carrier-panel hidden" role="group" aria-label="Chọn đơn vị vận chuyển">
           <div class="carrier-grid">

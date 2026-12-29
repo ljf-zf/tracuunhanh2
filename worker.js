@@ -533,6 +533,89 @@ function formatVnDateFromDayIndex(dayIdx) {
   return `${dd}/${mm}/${yyyy}`;
 }
 
+
+// ---------- Yêu cầu huỷ đơn (IN_CANCEL) ----------
+let cancelOrdersCache = { expires: 0, payload: null };
+const CANCEL_CACHE_TTL_MS = 20000;
+
+function decodeAccountIdFromHeaders(headers = {}) {
+  const b64 = String(headers['X-Market-Account-Id'] || headers['x-market-account-id'] || '').trim();
+  if (!b64) return '';
+  try {
+    const decoded = atob(b64).trim();
+    return /^\d+$/.test(decoded) ? decoded : '';
+  } catch {
+    return '';
+  }
+}
+
+async function handleCancelOrders(request, env) {
+  const url = new URL(request.url);
+  const forceRefresh = url.searchParams.get('refresh') === '1';
+  const now = Date.now();
+  if (!forceRefresh && cancelOrdersCache.payload && cancelOrdersCache.expires > now) {
+    return json({ ...cancelOrdersCache.payload, cached: true });
+  }
+  try {
+    const config = await getSapoConfig(env);
+    const pageData = await fetchOrdersPage(config, env, 1, 'cancel', request.signal);
+    const rawList = Array.isArray(pageData?.indexed) ? pageData.indexed : [];
+    const orders = rawList.map(entry => {
+      const raw = entry?.raw || {};
+      const mapped = mapOrder(raw);
+      return {
+        ...mapped,
+        shopName: firstText(raw.connection_name, raw.shop_name, raw.shopName, raw.channel_name, raw.store_name, mapped.shopName),
+        printed: Boolean(raw.printed || raw.is_printed || String(raw.print_status || '').toLowerCase() === 'printed' || mapped.printed),
+      };
+    });
+    const total = Number(pageData?.total ?? orders.length);
+    const payload = { ok: true, total: Number.isFinite(total) ? total : orders.length, orders, updatedAt: now, cached: false };
+    cancelOrdersCache = { expires: now + CANCEL_CACHE_TTL_MS, payload };
+    return json(payload);
+  } catch (err) {
+    return json({ ok: false, error: String(err?.message || err || 'Không lấy được danh sách yêu cầu hủy.') }, 502);
+  }
+}
+
+async function handleRespondCancelOrder(request, env) {
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed.' }, 405);
+  let body;
+  try { body = await request.json(); } catch { return json({ ok: false, error: 'Dữ liệu yêu cầu không hợp lệ.' }, 400); }
+  const orderId = String(body?.orderId || '').trim();
+  const operation = String(body?.operation || '').trim().toUpperCase();
+  if (!orderId || !/^\d+$/.test(orderId)) return json({ ok: false, error: 'Thiếu hoặc sai orderId.' }, 400);
+  if (operation !== 'ACCEPT' && operation !== 'REJECT') return json({ ok: false, error: 'operation phải là ACCEPT hoặc REJECT.' }, 400);
+
+  try {
+    const config = await getSapoConfig(env);
+    const accountId = String(env.SAPO_ACCOUNT_ID || decodeAccountIdFromHeaders(config.headers) || '').trim();
+    const accountName = String(env.SAPO_ACCOUNT_NAME || '').trim();
+    const url = new URL('/v2/orders/handle_buyer_cancellation', config.origin);
+    if (accountId) url.searchParams.set('accountId', accountId);
+    if (accountName) url.searchParams.set('accountName', accountName);
+    url.searchParams.set('ids', orderId);
+    url.searchParams.set('operation', operation);
+
+    const putHeaders = { ...config.headers, accept: 'application/json' };
+    const response = await fetch(url, {
+      method: 'PUT',
+      headers: putHeaders,
+    });
+    const text = await response.text().catch(() => '');
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text.slice(0, 300); }
+    if (!response.ok) {
+      const msg = (data && typeof data === 'object' && (data.message || data.error || data.detail)) || `Sapo trả lỗi HTTP ${response.status}.`;
+      return json({ ok: false, status: response.status, error: String(msg), data }, response.status >= 400 && response.status < 600 ? response.status : 502);
+    }
+    cancelOrdersCache = { expires: 0, payload: null };
+    return json({ ok: true, orderId, operation, data });
+  } catch (err) {
+    return json({ ok: false, error: String(err?.message || err || 'Không gửi được phản hồi lên Sapo.') }, 502);
+  }
+}
+
 async function fetchLateOrders(request, env) {
   const url = new URL(request.url);
   const rawDays = Number.parseInt(url.searchParams.get('days') || '3', 10);
@@ -605,7 +688,7 @@ async function fetchOrdersPage(config, env, page, scope = 'hot', requestSignal =
     connectionIds: config.query?.connectionIds || env.SAPO_CONNECTION_IDS,
     sortBy: config.query?.sortBy || env.SAPO_SORT_BY || 'ISSUED_AT',
     orderBy: config.query?.orderBy || env.SAPO_ORDER_BY || 'desc',
-    channelOrderStatus: scope === 'all' ? '' : (config.query?.channelOrderStatus || env.SAPO_CHANNEL_ORDER_STATUS || 'READY_TO_SHIP,RETRY_SHIP')
+    channelOrderStatus: scope === 'all' ? '' : (scope === 'cancel' ? 'IN_CANCEL' : (config.query?.channelOrderStatus || env.SAPO_CHANNEL_ORDER_STATUS || 'READY_TO_SHIP,RETRY_SHIP'))
   };
   for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && String(value).trim() !== '') url.searchParams.set(key, String(value));
   if (serverQuery) url.searchParams.set('query', String(serverQuery).trim());
@@ -3352,6 +3435,8 @@ export default {
       return response;
     }
     if (request.method === 'POST' && url.pathname === '/api/ascam/check') return handleAscamCheckRequest(request, env);
+    if (request.method === 'GET' && url.pathname === '/api/cancel-orders') return handleCancelOrders(request, env);
+    if (request.method === 'POST' && url.pathname === '/api/cancel-orders/respond') return handleRespondCancelOrder(request, env);
     if (request.method === 'GET' && url.pathname === '/api/late-orders') return fetchLateOrders(request, env);
     if (request.method === 'GET' && url.pathname === '/api/search') return searchOrders(request, env);
     if (url.pathname.startsWith('/api/')) return json({ error: 'Không tìm thấy API.' }, 404);

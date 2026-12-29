@@ -1033,3 +1033,218 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
   border:1px solid #fed7aa;
   color:#c2410c;
 }
+
+
+/* === v20: Round green cancel-request button & dropdown panel === */
+.search-card-controls{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  flex:0 0 auto;
+}
+.cancel-filter-btn{
+  position:relative;
+  width:32px;
+  height:32px;
+  padding:0;
+  border:1.5px solid #86efac;
+  border-radius:999px;
+  background:#e6f4ea;
+  color:#166534;
+  font:800 14px/1 inherit;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+  transition:transform .12s ease,background-color .15s ease,border-color .15s ease;
+}
+.cancel-filter-btn:active{transform:scale(.95)}
+.cancel-filter-btn[aria-expanded="true"]{
+  background:#166534;
+  border-color:#166534;
+  color:#fff;
+}
+.cancel-filter-count{
+  position:absolute;
+  top:-5px;
+  right:-5px;
+  min-width:17px;
+  height:17px;
+  padding:0 4px;
+  border-radius:999px;
+  background:#dc2626;
+  color:#fff;
+  border:1.5px solid #fff;
+  font-size:10px;
+  font-weight:850;
+  line-height:1;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+}
+.cancel-filter-count.hidden{display:none}
+.cancel-panel{
+  margin-top:10px;
+  padding:11px;
+  border:1.5px solid #bbf7d0;
+  border-radius:14px;
+  background:#f8fbf8;
+}
+.cancel-panel.hidden{display:none}
+.cancel-panel-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  margin-bottom:8px;
+}
+.cancel-panel-title{
+  font-size:12.5px;
+  font-weight:800;
+  color:#14532d;
+}
+.cancel-refresh-btn{
+  border:1px solid #cfdcd1;
+  background:#fff;
+  color:#173a24;
+  border-radius:8px;
+  padding:4px 9px;
+  font-size:11.5px;
+  font-weight:700;
+  cursor:pointer;
+}
+.cancel-refresh-btn:active{transform:scale(.96)}
+.cancel-list{
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+}
+.cancel-empty{
+  margin:6px 2px;
+  font-size:12.5px;
+  color:#526157;
+  text-align:center;
+}
+.cancel-card{
+  background:#fff;
+  border:1px solid #dce6de;
+  border-radius:12px;
+  padding:10px;
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+}
+.cancel-card-top{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  flex-wrap:wrap;
+}
+.cancel-order-code{
+  font-size:13px;
+  font-weight:800;
+  color:#173a24;
+}
+.cancel-badges{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+}
+.cancel-pill{
+  font-size:10.5px;
+  font-weight:750;
+  padding:2px 7px;
+  border-radius:999px;
+  background:#fef9c3;
+  border:1px solid #fde047;
+  color:#854d0e;
+}
+.cancel-pill.printed{
+  background:#ecfdf5;
+  border-color:#86efac;
+  color:#166534;
+}
+.cancel-shop{
+  font-size:11.5px;
+  color:#526157;
+  font-weight:600;
+}
+.cancel-items{
+  font-size:11.5px;
+  color:#2d3b32;
+  line-height:1.4;
+  border-top:1px dashed #e2e8e4;
+  padding-top:5px;
+}
+.cancel-item-row{
+  display:flex;
+  justify-content:space-between;
+  gap:8px;
+}
+.cancel-item-sku{
+  font-weight:700;
+  color:#173a24;
+  word-break:break-word;
+}
+.cancel-item-qty{
+  flex:0 0 auto;
+  font-weight:800;
+  color:#166534;
+}
+.cancel-actions{
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:6px;
+  flex-wrap:wrap;
+  padding-top:2px;
+}
+.cancel-reply-btn{
+  border:1.5px solid #166534;
+  background:#166534;
+  color:#fff;
+  border-radius:9px;
+  padding:6px 12px;
+  font-size:12px;
+  font-weight:750;
+  cursor:pointer;
+}
+.cancel-reply-btn:active{transform:scale(.97)}
+.cancel-choice-row{
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:6px;
+  flex-wrap:wrap;
+  width:100%;
+}
+.cancel-accept-btn,
+.cancel-reject-btn,
+.cancel-back-btn{
+  border-radius:9px;
+  padding:6px 11px;
+  font-size:12px;
+  font-weight:750;
+  cursor:pointer;
+}
+.cancel-accept-btn{
+  border:1.5px solid #dc2626;
+  background:#fef2f2;
+  color:#b91c1c;
+}
+.cancel-reject-btn{
+  border:1.5px solid #166534;
+  background:#ecfdf5;
+  color:#166534;
+}
+.cancel-back-btn{
+  border:1px solid #cfdcd1;
+  background:#fff;
+  color:#526157;
+}
+.cancel-accept-btn:disabled,
+.cancel-reject-btn:disabled{
+  opacity:.55;
+  cursor:wait;
+}

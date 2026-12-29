@@ -1632,3 +1632,172 @@ document.addEventListener('click', event => {
   event.stopPropagation();
   openNhapWithSku(skuBtn.dataset.nhapSku);
 });
+
+
+// === v20: Cancel-request button, dropdown list & Phản hồi (ACCEPT / REJECT) ===
+(function initCancelRequestsUI() {
+  const btn = $('cancel-filter-btn');
+  const countEl = $('cancel-filter-count');
+  const panel = $('cancel-panel');
+  const listEl = $('cancel-list');
+  const refreshBtn = $('cancel-refresh-btn');
+  if (!btn || !panel || !listEl) return;
+
+  let cancelOrders = [];
+  let expandedOrderId = '';
+  let loading = false;
+
+  function updateCancelBadge(n) {
+    const num = Math.max(0, Number(n || 0));
+    if (countEl) {
+      countEl.textContent = num > 99 ? '99+' : String(num);
+      countEl.classList.toggle('hidden', num <= 0);
+    }
+    btn.title = num > 0 ? `Đơn yêu cầu hủy (${num})` : 'Đơn yêu cầu hủy';
+  }
+
+  function renderCancelList() {
+    if (!cancelOrders.length) {
+      listEl.innerHTML = '<p class="cancel-empty">Không có đơn yêu cầu hủy.</p>';
+      return;
+    }
+    listEl.innerHTML = cancelOrders.map(order => {
+      const oid = String(order.orderId || order.id || '');
+      const code = String(order.orderCode || order.code || oid);
+      const shop = String(order.shopName || '').trim();
+      const printed = Boolean(order.printed);
+      const items = Array.isArray(order.items) ? order.items : [];
+      const itemsHtml = items.length
+        ? `<div class="cancel-items">${items.slice(0, 6).map(it => {
+            const sku = escapeHtml(String(it.sku || it.model || it.name || 'SKU'));
+            const qty = escapeHtml(String(it.qty ?? it.quantity ?? 1));
+            return `<div class="cancel-item-row"><span class="cancel-item-sku">${sku}</span><span class="cancel-item-qty">×${qty}</span></div>`;
+          }).join('')}</div>`
+        : '';
+      const isExpanded = expandedOrderId && expandedOrderId === oid;
+      const actionHtml = isExpanded
+        ? `<div class="cancel-choice-row">
+             <button type="button" class="cancel-back-btn" data-cancel-back="1">Hủy</button>
+             <button type="button" class="cancel-reject-btn" data-cancel-op="REJECT" data-cancel-oid="${escapeHtml(oid)}" data-cancel-code="${escapeHtml(code)}">Từ chối hủy</button>
+             <button type="button" class="cancel-accept-btn" data-cancel-op="ACCEPT" data-cancel-oid="${escapeHtml(oid)}" data-cancel-code="${escapeHtml(code)}">Đồng ý hủy</button>
+           </div>`
+        : `<button type="button" class="cancel-reply-btn" data-cancel-reply="${escapeHtml(oid)}">Phản hồi</button>`;
+      return `
+        <article class="cancel-card" data-cancel-card="${escapeHtml(oid)}">
+          <div class="cancel-card-top">
+            <span class="cancel-order-code">${escapeHtml(code)}</span>
+            <span class="cancel-badges">
+              ${printed ? '<span class="cancel-pill printed">Đã in</span>' : ''}
+              <span class="cancel-pill">Yêu cầu huỷ đơn</span>
+            </span>
+          </div>
+          ${shop ? `<div class="cancel-shop">${escapeHtml(shop)}</div>` : ''}
+          ${itemsHtml}
+          <div class="cancel-actions">${actionHtml}</div>
+        </article>`;
+    }).join('');
+  }
+
+  async function loadCancelOrders({ force = false, silent = false } = {}) {
+    if (loading) return;
+    loading = true;
+    if (!silent) listEl.innerHTML = '<p class="cancel-empty">Đang tải đơn yêu cầu hủy...</p>';
+    try {
+      const res = await fetch(`/api/cancel-orders${force ? '?refresh=1' : ''}`, { credentials: 'same-origin', cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        if (!silent) listEl.innerHTML = `<p class="cancel-empty">${escapeHtml(data.error || 'Không tải được danh sách.')}</p>`;
+        return;
+      }
+      cancelOrders = Array.isArray(data.orders) ? data.orders : [];
+      updateCancelBadge(data.total ?? cancelOrders.length);
+      if (!panel.classList.contains('hidden')) renderCancelList();
+    } catch (err) {
+      if (!silent) listEl.innerHTML = `<p class="cancel-empty">Lỗi kết nối: ${escapeHtml(err?.message || err)}</p>`;
+    } finally {
+      loading = false;
+    }
+  }
+
+  function closeCarrierPanelIfOpen() {
+    const carrierPanel = $('carrier-panel');
+    const carrierBtn = $('carrier-filter-btn');
+    if (carrierPanel && !carrierPanel.classList.contains('hidden')) {
+      carrierPanel.classList.add('hidden');
+      if (carrierBtn) carrierBtn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  btn.addEventListener('click', () => {
+    const opening = panel.classList.contains('hidden');
+    if (opening) {
+      closeCarrierPanelIfOpen();
+      panel.classList.remove('hidden');
+      btn.setAttribute('aria-expanded', 'true');
+      loadCancelOrders({ force: true });
+    } else {
+      panel.classList.add('hidden');
+      btn.setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', () => loadCancelOrders({ force: true }));
+  }
+
+  listEl.addEventListener('click', async event => {
+    const replyBtn = event.target.closest('[data-cancel-reply]');
+    if (replyBtn) {
+      expandedOrderId = replyBtn.dataset.cancelReply || '';
+      renderCancelList();
+      return;
+    }
+    if (event.target.closest('[data-cancel-back]')) {
+      expandedOrderId = '';
+      renderCancelList();
+      return;
+    }
+    const opBtn = event.target.closest('[data-cancel-op]');
+    if (!opBtn) return;
+    const oid = opBtn.dataset.cancelOid || '';
+    const code = opBtn.dataset.cancelCode || oid;
+    const op = opBtn.dataset.cancelOp || '';
+    const label = op === 'ACCEPT' ? 'ĐỒNG Ý HỦY' : 'TỪ CHỐI HỦY';
+    if (!confirm(`Xác nhận ${label} đơn ${code}?`)) return;
+    opBtn.disabled = true;
+    try {
+      const res = await fetch('/api/cancel-orders/respond', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ orderId: oid, operation: op })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `Không thể ${label.toLowerCase()} đơn.`);
+      }
+      expandedOrderId = '';
+      cancelOrders = cancelOrders.filter(o => String(o.orderId || o.id || '') !== oid);
+      updateCancelBadge(cancelOrders.length);
+      renderCancelList();
+      setStatus(`Đã ${op === 'ACCEPT' ? 'đồng ý hủy' : 'từ chối hủy'} đơn ${code}.`, 'ok');
+    } catch (err) {
+      opBtn.disabled = false;
+      setStatus(`Lỗi phản hồi hủy đơn ${code}: ${err?.message || err}`, 'error');
+    }
+  });
+
+  // Also close cancel panel if user opens carrier panel
+  const carrierBtn = $('carrier-filter-btn');
+  if (carrierBtn) {
+    carrierBtn.addEventListener('click', () => {
+      if (!panel.classList.contains('hidden')) {
+        panel.classList.add('hidden');
+        btn.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+
+  loadCancelOrders({ force: false, silent: true });
+  setInterval(() => loadCancelOrders({ force: false, silent: true }), 180000);
+})();
