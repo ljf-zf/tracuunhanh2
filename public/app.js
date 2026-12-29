@@ -1832,8 +1832,8 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   setTimeout(dismiss, 3400);
 };
 
-// === v28: Crisp Flexible 2D Stickmen, Smart Range Weapons, Full-Page Elements & Falling Signal Dots ===
-(function initStickmanArenaV28() {
+// === v29: Natural Hit-Run-Shoot-Chase AI, Squat-Jump Animation, Nearest-Edge Cling & Persistent Fallen Dots ===
+(function initStickmanArenaV29() {
   const canvas = $('duel-canvas');
   const input = $('last4');
   if (!canvas || !input) return;
@@ -1855,9 +1855,17 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   resize();
   window.addEventListener('resize', resize);
 
-  // --- Smart Pause ---
+  // --- Smart Pause: cling to NEAREST screen edge (left, right, or top) + recall fallen signal dots ---
   let paused = false;
   let userActiveUntil = 0;
+
+  function recallAllSignalDots() {
+    for (const [, ds] of dotStates.entries()) {
+      if (ds.phase === 'falling' || ds.phase === 'rest') {
+        ds.phase = 'returning';
+      }
+    }
+  }
 
   function isPanelOpen(id) {
     const el = document.getElementById(id);
@@ -1876,38 +1884,56 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     return false;
   }
 
+  function pickNearestEdgeTarget(f) {
+    const dLeft = f.x;
+    const dRight = W - f.x;
+    const dTop = f.y - 24;
+    if (dTop < Math.min(dLeft, dRight) && dTop < 140) {
+      return { edge: 'top', x: Math.max(24, Math.min(W - 24, f.x)), y: 30 };
+    }
+    if (dLeft <= dRight) {
+      return { edge: 'left', x: 11, y: Math.max(70, Math.min(H * 0.65, f.y)) };
+    }
+    return { edge: 'right', x: W - 11, y: Math.max(70, Math.min(H * 0.65, f.y)) };
+  }
+
   function setPauseState(next) {
     if (next && !paused) {
       paused = true;
+      recallAllSignalDots();
       for (const f of [left, right]) {
-        if (f.mode === 'wall_cling') continue;
+        const tgt = pickNearestEdgeTarget(f);
+        f.clingTarget = tgt;
         f.mode = 'wall_leap';
-        const tx = f.side < 0 ? 11 : W - 11;
-        f.vx = (tx - f.x) * 3.2;
-        f.vy = -210;
+        f.vx = (tgt.x - f.x) * 3.4;
+        f.vy = (tgt.y - f.y) * 3.4 - 90;
         f.grounded = null;
-        spawnDust(f.x, f.y - 6, 4);
+        spawnDust(f.x, f.y - 4, 4);
       }
     } else if (!next && paused) {
       paused = false;
       updatePlatforms();
       const iw = platforms.find(p => p.isInput) || platforms[0];
       const cx = iw ? iw.cx : W * 0.5;
-      left.mode = 'chase'; left.vx = Math.max(190, (cx - 75 - left.x) * 2.0); left.vy = -220; left.grounded = null;
-      right.mode = 'chase'; right.vx = -Math.max(190, (right.x - (cx + 75)) * 2.0); right.vy = -220; right.grounded = null;
+      left.mode = 'chase'; left.modeTimer = 0; left.vx = (cx - 80 - left.x) * 1.8; left.vy = -180; left.grounded = null;
+      right.mode = 'chase'; right.modeTimer = 0; right.vx = (cx + 80 - right.x) * 1.8; right.vy = -180; right.grounded = null;
     }
   }
 
   document.addEventListener('pointerdown', (ev) => {
+    recallAllSignalDots();
     const target = ev.target;
     if (target && target.closest && target.closest('button, a, input, select, textarea, label, .order-card, .topbar')) {
       userActiveUntil = performance.now() + 1800;
     }
   }, { passive: true });
-  window.addEventListener('scroll', () => { userActiveUntil = performance.now() + 1400; }, { passive: true });
-  input.addEventListener('focus', () => setPauseState(true));
+  window.addEventListener('scroll', () => {
+    recallAllSignalDots();
+    userActiveUntil = performance.now() + 1400;
+  }, { passive: true });
+  input.addEventListener('focus', () => { recallAllSignalDots(); setPauseState(true); });
   input.addEventListener('blur', () => setTimeout(() => setPauseState(computeShouldPause()), 120));
-  input.addEventListener('input', () => setPauseState(computeShouldPause()));
+  input.addEventListener('input', () => { recallAllSignalDots(); setPauseState(computeShouldPause()); });
   const clearBtn = $('clear');
   if (clearBtn) clearBtn.addEventListener('click', () => setTimeout(() => setPauseState(computeShouldPause()), 60));
 
@@ -1933,10 +1959,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   function impulseEl(el, ix, iy, torque = 0) {
     if (!el || paused) return;
     const s = getSpring(el);
-    s.vx += ix;
-    s.vy += iy;
-    s.vr += torque;
-    s.dirty = true;
+    s.vx += ix; s.vy += iy; s.vr += torque; s.dirty = true;
   }
 
   function updatePlatforms() {
@@ -1944,16 +1967,13 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     if (!isPanelOpen('search-panel')) return;
     const seen = new Set();
     for (const sel of platformSelectors) {
-      const els = document.querySelectorAll(sel);
-      for (const el of els) {
-        if (seen.has(el)) continue;
+      for (const el of document.querySelectorAll(sel)) {
+        if (seen.has(el) || el.closest('.hidden')) continue;
         seen.add(el);
-        if (el.closest('.hidden')) continue;
         const r = el.getBoundingClientRect();
         if (r.width < 18 || r.height < 16 || r.bottom < 0 || r.top > H - 20) continue;
         platforms.push({
-          el, sel,
-          x: r.left, y: r.top, w: r.width, h: r.height,
+          el, sel, x: r.left, y: r.top, w: r.width, h: r.height,
           cx: r.left + r.width / 2, top: r.top, bottom: r.bottom,
           isInput: sel === '.input-wrap'
         });
@@ -1975,15 +1995,12 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
         s.x = s.y = s.r = s.vx = s.vy = s.vr = 0; s.dirty = false;
         el.style.transform = '';
       } else {
-        const cx = Math.max(-5, Math.min(5, s.x));
-        const cy = Math.max(-6, Math.min(8, s.y));
-        const cr = Math.max(-4, Math.min(4, s.r));
-        el.style.transform = `translate3d(${cx.toFixed(2)}px, ${cy.toFixed(2)}px, 0) rotate(${cr.toFixed(2)}deg)`;
+        el.style.transform = `translate3d(${Math.max(-5, Math.min(5, s.x)).toFixed(2)}px, ${Math.max(-6, Math.min(8, s.y)).toFixed(2)}px, 0) rotate(${Math.max(-4, Math.min(4, s.r)).toFixed(2)}deg)`;
       }
     }
   }
 
-  // --- Interactive 4 Signal Dots (fall with gravity, bounce, then fly back!) ---
+  // --- 4 Signal Dots: stay fallen until user interacts with the screen! ---
   const dotStates = new Map();
   function triggerDotFall(dotEl, ix = 0, iy = -120) {
     if (!dotEl) return;
@@ -1992,58 +2009,56 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     const r = dotEl.getBoundingClientRect();
     if (r.width < 4) return;
     dotStates.set(dotEl, {
-      phase: 'falling', // falling -> returning -> home
+      phase: 'falling',
       homeX: r.left + r.width / 2,
       homeY: r.top + r.height / 2,
       x: 0, y: 0,
       vx: ix + (Math.random() - 0.5) * 140,
       vy: iy - Math.random() * 80,
-      rot: 0, vrot: (Math.random() - 0.5) * 9,
-      timer: 3.4,
-      bounces: 0
+      rot: 0, vrot: (Math.random() - 0.5) * 10
     });
     spawnSparks(r.left + r.width / 2, r.top + r.height / 2, '#facc15', 7);
   }
 
   function stepSignalDots(dt) {
-    const dots = document.querySelectorAll('#printer-status .printer-dot');
-    for (const dotEl of dots) {
+    for (const dotEl of document.querySelectorAll('#printer-status .printer-dot')) {
       const ds = dotStates.get(dotEl);
       if (!ds || ds.phase === 'home') continue;
       if (ds.phase === 'falling') {
-        ds.vy += 860 * dt;
+        ds.vy += 880 * dt;
         ds.x += ds.vx * dt;
         ds.y += ds.vy * dt;
         ds.rot += ds.vrot * dt;
         const absX = ds.homeX + ds.x;
         const absY = ds.homeY + ds.y;
-        // Bounce off platforms!
         if (ds.vy > 0) {
           for (const p of platforms) {
             if (absX >= p.x && absX <= p.x + p.w && absY >= p.top - 5 && absY <= p.top + 12) {
               ds.y = p.top - 5 - ds.homeY;
-              ds.vy = -Math.abs(ds.vy) * 0.52;
-              ds.vx *= 0.8;
-              ds.vrot *= 0.72;
-              ds.bounces++;
-              impulseEl(p.el, ds.vx * 0.06, 26, (absX - p.cx) * 0.03);
+              ds.vy = -Math.abs(ds.vy) * 0.48;
+              ds.vx *= 0.78;
+              ds.vrot *= 0.7;
+              impulseEl(p.el, ds.vx * 0.05, 22, (absX - p.cx) * 0.025);
+              if (Math.abs(ds.vy) < 42 && Math.abs(ds.vx) < 28) {
+                ds.vy = 0; ds.vx = 0; ds.vrot = 0; ds.phase = 'rest';
+              }
               break;
             }
           }
         }
-        // Soft floor bounce
-        if (absY > H - 24) {
-          ds.y = H - 24 - ds.homeY;
-          ds.vy = -Math.abs(ds.vy) * 0.45;
-          ds.vx *= 0.78;
+        if (absY > H - 22) {
+          ds.y = H - 22 - ds.homeY;
+          ds.vy = -Math.abs(ds.vy) * 0.42;
+          ds.vx *= 0.74;
+          if (Math.abs(ds.vy) < 42 && Math.abs(ds.vx) < 28) {
+            ds.vy = 0; ds.vx = 0; ds.vrot = 0; ds.phase = 'rest';
+          }
         }
         if (absX < 10 || absX > W - 10) ds.vx *= -0.7;
-        ds.timer -= dt;
-        if (ds.timer <= 0) ds.phase = 'returning';
       } else if (ds.phase === 'returning') {
-        ds.x += (0 - ds.x) * Math.min(1, dt * 8);
-        ds.y += (0 - ds.y) * Math.min(1, dt * 8);
-        ds.rot += (0 - ds.rot) * Math.min(1, dt * 8);
+        ds.x += (0 - ds.x) * Math.min(1, dt * 9);
+        ds.y += (0 - ds.y) * Math.min(1, dt * 9);
+        ds.rot += (0 - ds.rot) * Math.min(1, dt * 9);
         if (Math.hypot(ds.x, ds.y) < 0.8 && Math.abs(ds.rot) < 0.08) {
           ds.x = ds.y = ds.rot = 0;
           ds.phase = 'home';
@@ -2056,15 +2071,12 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   }
 
   function checkSignalDotHit(x, y, vx, vy) {
-    const dots = document.querySelectorAll('#printer-status .printer-dot');
-    for (const dotEl of dots) {
+    for (const dotEl of document.querySelectorAll('#printer-status .printer-dot')) {
       const ds = dotStates.get(dotEl);
       if (ds && ds.phase !== 'home') continue;
       const r = dotEl.getBoundingClientRect();
       if (r.width < 4) continue;
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      if (Math.hypot(x - cx, y - cy) < 18) {
+      if (Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2)) < 18) {
         triggerDotFall(dotEl, vx * 0.45, Math.min(-90, vy * 0.3));
       }
     }
@@ -2082,7 +2094,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     for (let i = 0; i < count; i++) {
       particles.push({
         x: x + (Math.random() - 0.5) * 10, y: y - 2,
-        vx: (Math.random() - 0.5) * 55, vy: -15 - Math.random() * 35,
+        vx: (Math.random() - 0.5) * 58, vy: -14 - Math.random() * 34,
         r: 2 + Math.random() * 2.2, life: 0.25 + Math.random() * 0.2, max: 0.45, color: '#cbd5e1', kind: 'dust'
       });
     }
@@ -2090,7 +2102,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   function spawnSparks(x, y, color = '#facc15', count = 10) {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = 70 + Math.random() * 190;
+      const spd = 70 + Math.random() * 195;
       particles.push({
         x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 30,
         r: 1.5, life: 0.18 + Math.random() * 0.2, max: 0.38, color, kind: 'spark'
@@ -2098,36 +2110,46 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     }
   }
 
-  // --- Classic Crisp 2D Stickman Fighters with Smart Range AI ---
+  // --- Hit-Run-Shoot-Chase AI with Squat-Jump Anticipation ---
   function makeFighter(side, color, accent) {
     return {
       side, color, accent,
-      x: side < 0 ? W * 0.32 : W * 0.68,
+      x: side < 0 ? W * 0.30 : W * 0.70,
       y: 190, vx: 0, vy: 0,
       facing: side < 0 ? 1 : -1,
       aimAngle: 0,
-      weapon: 'sword', // sword, dagger, bow, gun
-      mode: 'chase',   // chase, attack, dodge, wall_leap, wall_cling
+      weapon: side < 0 ? 'sword' : 'bow',
+      mode: 'chase',    // chase, flee, stand_shoot, squat_jump, wall_leap, wall_cling
+      modeTimer: 0,
+      comboLeft: 2 + Math.floor(Math.random() * 2), // 2 or 3 melee hits before fleeing!
+      shotsLeft: 0,
       attackTimer: 0,
-      cooldown: 0.3 + Math.random() * 0.4,
-      jumpCooldown: 0.2,
+      cooldown: 0.25 + Math.random() * 0.35,
+      jumpCooldown: 0.25,
+      pendingJump: null, // { vx, vy }
+      landSquash: 0,
       grounded: null,
       crouch: 0,
-      runPhase: Math.random() * 6
+      runPhase: Math.random() * 6,
+      clingTarget: null
     };
   }
 
   const left = makeFighter(-1, '#14532d', '#22c55e');
   const right = makeFighter(1, '#9a3412', '#f59e0b');
 
-  // Physics arrow solver: finds launch (vx, vy) to hit moving target along a realistic parabola!
+  function startSquatJump(f, vx, vy) {
+    if (f.mode === 'squat_jump') return;
+    f.mode = 'squat_jump';
+    f.modeTimer = 0.11; // crisp knee-bend anticipation before launching!
+    f.pendingJump = { vx, vy };
+    f.vx *= 0.35;
+  }
+
   function fireArrow(f, foe) {
-    const sx = f.x + f.facing * 8;
-    const sy = f.y - 19;
-    const tx = foe.x + foe.vx * 0.22;
-    const ty = foe.y - 18;
-    const dx = tx - sx;
-    const dy = ty - sy;
+    const sx = f.x + f.facing * 8, sy = f.y - 19;
+    const dx = (foe.x + foe.vx * 0.24) - sx;
+    const dy = (foe.y - 18) - sy;
     const g = 560;
     const flightT = Math.max(0.28, Math.min(0.88, Math.hypot(dx, dy) / 420));
     const vx = dx / flightT;
@@ -2136,40 +2158,30 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     projectiles.push({ kind: 'arrow', x: sx, y: sy, vx, vy, g, owner: f, color: f.color, life: 1.5 });
   }
 
-  // Direct aimed gunshot toward opponent (upward if above, downward if below!)
   function fireGun(f, foe) {
-    const sx = f.x + f.facing * 12;
-    const sy = f.y - 19;
-    const tx = foe.x;
-    const ty = foe.y - 17;
-    const ang = Math.atan2(ty - sy, tx - sx) + (Math.random() - 0.5) * 0.06;
-    const spd = 620;
+    const sx = f.x + f.facing * 12, sy = f.y - 19;
+    const ang = Math.atan2((foe.y - 17) - sy, foe.x - sx) + (Math.random() - 0.5) * 0.06;
+    const spd = 630;
     f.aimAngle = ang;
-    projectiles.push({
-      kind: 'bullet', x: sx, y: sy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
-      g: 0, owner: f, color: '#f59e0b', life: 1.1
-    });
-    // Muzzle flash & ejected shell casing
+    projectiles.push({ kind: 'bullet', x: sx, y: sy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, g: 0, owner: f, color: '#f59e0b', life: 1.1 });
     spawnSparks(sx + Math.cos(ang) * 8, sy + Math.sin(ang) * 8, '#fde047', 6);
-    shells.push({
-      x: sx, y: sy, vx: -f.facing * (55 + Math.random() * 45), vy: -110 - Math.random() * 50,
-      rot: 0, vrot: (Math.random() - 0.5) * 16, life: 0.9
-    });
-    f.vx -= Math.cos(ang) * 45;
+    shells.push({ x: sx, y: sy, vx: -f.facing * (55 + Math.random() * 45), vy: -115 - Math.random() * 45, rot: 0, vrot: (Math.random() - 0.5) * 16, life: 0.9 });
+    f.vx -= Math.cos(ang) * 42;
   }
 
   function stepFighter(f, foe, dt) {
     if (paused) {
-      const wallX = f.side < 0 ? 11 : W - 11;
+      const tgt = f.clingTarget || pickNearestEdgeTarget(f);
       if (f.mode === 'wall_cling') {
-        f.x = wallX; f.vx = 0; f.vy = 0; f.facing = f.side < 0 ? 1 : -1;
+        f.x = tgt.x; f.y = tgt.y; f.vx = 0; f.vy = 0;
+        f.facing = tgt.edge === 'right' ? -1 : 1;
       } else {
-        f.vy += 880 * dt; f.x += f.vx * dt; f.y += f.vy * dt;
-        if ((f.side < 0 && f.x <= wallX + 5) || (f.side > 0 && f.x >= wallX - 5)) {
-          f.x = wallX; f.vx = 0; f.vy = 0;
-          f.y = Math.max(96, Math.min(H * 0.44, f.y));
+        f.x += (tgt.x - f.x) * Math.min(1, dt * 10);
+        f.y += (tgt.y - f.y) * Math.min(1, dt * 10);
+        if (Math.hypot(tgt.x - f.x, tgt.y - f.y) < 6) {
+          f.x = tgt.x; f.y = tgt.y; f.vx = 0; f.vy = 0;
           f.mode = 'wall_cling';
-          spawnDust(f.x, f.y - 6, 4);
+          spawnDust(f.x, f.y - 4, 4);
         }
       }
       return;
@@ -2178,82 +2190,146 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     const dx = foe.x - f.x;
     const dy = (foe.y - 16) - (f.y - 16);
     const dist = Math.hypot(dx, dy);
-    f.facing = dx >= 0 ? 1 : -1;
+    f.facing = f.mode === 'flee' ? (dx >= 0 ? -1 : 1) : (dx >= 0 ? 1 : -1);
     f.aimAngle = Math.atan2(dy, dx);
     f.cooldown = Math.max(0, f.cooldown - dt);
     f.jumpCooldown = Math.max(0, f.jumpCooldown - dt);
     f.attackTimer = Math.max(0, f.attackTimer - dt);
+    f.landSquash = Math.max(0, f.landSquash - dt * 5.2);
 
-    // Choose weapon strictly by real distance to opponent!
-    if (dist < 92) {
-      if (f.weapon !== 'sword' && f.weapon !== 'dagger') {
-        f.weapon = Math.random() < 0.55 ? 'sword' : 'dagger';
-      }
-    } else {
-      if (f.weapon !== 'bow' && f.weapon !== 'gun') {
-        f.weapon = Math.random() < 0.55 ? 'bow' : 'gun';
-      }
-    }
-
-    // Smart movement: focus on reaching & fighting opponent!
-    if (dist >= 46) {
-      const targetVx = f.facing * (dist > 150 ? 175 : 135);
-      f.vx += (targetVx - f.vx) * Math.min(1, dt * 8);
-    } else {
-      f.vx *= 0.85;
-    }
-
-    // Jump onto higher elements when opponent is above or occasionally to flank / hit signal dots!
-    if (f.grounded && f.jumpCooldown <= 0) {
-      const foeAbove = foe.y < f.y - 34;
-      const randomHop = Math.random() < 0.015;
-      if (foeAbove || randomHop) {
-        const upSpeed = foeAbove ? -Math.min(430, Math.max(290, (f.y - foe.y) * 3.1 + 190)) : -310;
-        f.vy = upSpeed;
-        f.vx += f.facing * 65;
+    // Handle squat-jump launch!
+    if (f.mode === 'squat_jump') {
+      f.modeTimer -= dt;
+      f.crouch = Math.min(1, f.crouch + dt * 12);
+      if (f.modeTimer <= 0 && f.pendingJump) {
+        f.vx = f.pendingJump.vx;
+        f.vy = f.pendingJump.vy;
+        f.pendingJump = null;
         f.grounded = null;
-        f.jumpCooldown = 0.85 + Math.random() * 0.5;
-        spawnDust(f.x, f.y, 4);
+        f.mode = f.modeTimer <= -1 ? 'flee' : (foe.mode === 'flee' ? 'chase' : 'chase');
+        f.jumpCooldown = 0.75 + Math.random() * 0.45;
+        spawnDust(f.x, f.y, 5);
       }
-    }
-
-    // Attack logic
-    if (f.cooldown <= 0) {
-      if (f.weapon === 'sword' || f.weapon === 'dagger') {
-        if (dist < 68) {
-          f.attackTimer = f.weapon === 'dagger' ? 0.16 : 0.24;
-          f.cooldown = f.weapon === 'dagger' ? 0.34 : 0.52;
-          const reach = f.weapon === 'dagger' ? 22 : 34;
-          slashes.push({
-            x: f.x, y: f.y - 18, ang: f.aimAngle, r: reach,
-            color: f.accent, life: 0.16, max: 0.16
-          });
-          if (dist < 58) {
-            spawnSparks((f.x + foe.x) / 2, (f.y + foe.y) / 2 - 18, '#facc15', 10);
-            foe.vx += f.facing * (f.weapon === 'dagger' ? 115 : 165);
-            foe.vy = Math.min(foe.vy, -85);
-            hitstop = 0.032;
+    } else {
+      if (f.modeTimer > 0) {
+        f.modeTimer -= dt;
+        if (f.modeTimer <= 0) {
+          if (f.mode === 'flee') {
+            f.mode = 'stand_shoot';
+            f.shotsLeft = 1 + Math.floor(Math.random() * 2);
+            f.modeTimer = 1.2;
+          } else if (f.mode === 'stand_shoot') {
+            f.mode = 'chase';
+            f.comboLeft = 2 + Math.floor(Math.random() * 2);
+          } else {
+            f.mode = 'chase';
           }
         }
-      } else if (f.weapon === 'bow') {
-        f.attackTimer = 0.28;
-        f.cooldown = 0.95 + Math.random() * 0.35;
-        fireArrow(f, foe);
-      } else if (f.weapon === 'gun') {
-        f.attackTimer = 0.14;
-        f.cooldown = 0.65 + Math.random() * 0.3;
-        fireGun(f, foe);
+      }
+
+      // Movement by AI mode
+      if (f.mode === 'flee') {
+        const fleeDir = dx >= 0 ? -1 : 1;
+        f.vx += (fleeDir * 225 - f.vx) * Math.min(1, dt * 8);
+        if (f.grounded && f.jumpCooldown <= 0 && Math.random() < 0.08) {
+          startSquatJump(f, fleeDir * 210, -355 - Math.random() * 75);
+        }
+        // Bounce off walls back toward arena
+        if ((f.x < 34 && fleeDir < 0) || (f.x > W - 34 && fleeDir > 0)) {
+          f.mode = 'stand_shoot';
+          f.shotsLeft = 1 + Math.floor(Math.random() * 2);
+          f.modeTimer = 1.3;
+        }
+      } else if (f.mode === 'stand_shoot') {
+        f.vx *= 0.84;
+        if (f.weapon !== 'bow' && f.weapon !== 'gun') {
+          f.weapon = Math.random() < 0.55 ? 'bow' : 'gun';
+        }
+        if (f.cooldown <= 0 && f.shotsLeft > 0) {
+          f.shotsLeft--;
+          if (f.weapon === 'bow') {
+            f.attackTimer = 0.28; f.cooldown = 0.58; fireArrow(f, foe);
+          } else {
+            f.attackTimer = 0.14; f.cooldown = 0.36; fireGun(f, foe);
+          }
+          if (f.shotsLeft <= 0) {
+            f.mode = 'chase';
+            f.comboLeft = 2 + Math.floor(Math.random() * 2);
+          }
+        }
+      } else {
+        // CHASE mode: choose weapon by distance
+        if (dist < 92) {
+          if (f.weapon !== 'sword' && f.weapon !== 'dagger') {
+            f.weapon = Math.random() < 0.55 ? 'sword' : 'dagger';
+          }
+        } else {
+          if (f.weapon !== 'bow' && f.weapon !== 'gun') {
+            f.weapon = Math.random() < 0.55 ? 'bow' : 'gun';
+          }
+        }
+
+        if (dist >= 46) {
+          const spd = dist > 160 ? 185 : 145;
+          f.vx += ((dx >= 0 ? 1 : -1) * spd - f.vx) * Math.min(1, dt * 7.5);
+        } else {
+          f.vx *= 0.82;
+        }
+
+        if (f.grounded && f.jumpCooldown <= 0) {
+          const foeAbove = foe.y < f.y - 36;
+          if (foeAbove || Math.random() < 0.012) {
+            const up = foeAbove ? -Math.min(440, Math.max(300, (f.y - foe.y) * 3.1 + 190)) : -330;
+            startSquatJump(f, (dx >= 0 ? 1 : -1) * (120 + Math.random() * 70), up);
+          }
+        }
+
+        // Melee / ranged attacks
+        if (f.cooldown <= 0) {
+          if ((f.weapon === 'sword' || f.weapon === 'dagger') && dist < 70) {
+            f.attackTimer = f.weapon === 'dagger' ? 0.15 : 0.24;
+            f.cooldown = f.weapon === 'dagger' ? 0.34 : 0.5;
+            slashes.push({ x: f.x, y: f.y - 18, ang: f.aimAngle, r: f.weapon === 'dagger' ? 22 : 34, color: f.accent, life: 0.16, max: 0.16 });
+            if (dist < 60) {
+              spawnSparks((f.x + foe.x) / 2, (f.y + foe.y) / 2 - 18, '#facc15', 10);
+              foe.vx += (dx >= 0 ? 1 : -1) * (f.weapon === 'dagger' ? 110 : 155);
+              foe.vy = Math.min(foe.vy, -80);
+              hitstop = 0.03;
+            }
+            f.comboLeft--;
+            // After 2-3 hits: randomly FLEE, and make the opponent STOP & SHOOT before chasing!
+            if (f.comboLeft <= 0) {
+              f.mode = 'flee';
+              f.modeTimer = 0.9 + Math.random() * 0.7;
+              f.comboLeft = 2 + Math.floor(Math.random() * 2);
+              if (f.grounded) startSquatJump(f, (dx >= 0 ? -1 : 1) * 230, -290 - Math.random() * 80);
+              // Opponent stands & shoots 1-3 times instead of blindly chasing right away!
+              if (foe.mode === 'chase') {
+                foe.mode = 'stand_shoot';
+                foe.shotsLeft = 1 + Math.floor(Math.random() * 3);
+                foe.modeTimer = 1.45;
+                foe.weapon = Math.random() < 0.55 ? 'bow' : 'gun';
+                foe.cooldown = 0.28;
+              }
+            }
+          } else if (dist >= 92 && (f.weapon === 'bow' || f.weapon === 'gun')) {
+            if (f.weapon === 'bow') {
+              f.attackTimer = 0.28; f.cooldown = 0.95 + Math.random() * 0.4; fireArrow(f, foe);
+            } else {
+              f.attackTimer = 0.14; f.cooldown = 0.65 + Math.random() * 0.35; fireGun(f, foe);
+            }
+          }
+        }
       }
     }
 
-    // Occasional tactical crouch when arrow/bullet is incoming
-    let threatLow = false;
+    // Crouch smoothly on incoming projectile or landing squash
+    let threat = false;
     for (const pr of projectiles) {
-      if (pr.owner !== f && Math.abs(pr.x - f.x) < 95 && Math.abs(pr.y - (f.y - 20)) < 26) {
-        threatLow = true; break;
-      }
+      if (pr.owner !== f && Math.abs(pr.x - f.x) < 95 && Math.abs(pr.y - (f.y - 20)) < 25) { threat = true; break; }
     }
-    f.crouch += ((threatLow ? 1 : 0) - f.crouch) * Math.min(1, dt * 15);
+    const targetCrouch = f.mode === 'squat_jump' ? 1 : (threat ? 0.9 : f.landSquash * 0.65);
+    f.crouch += (targetCrouch - f.crouch) * Math.min(1, dt * 15);
 
     // Physics integration
     const prevY = f.y;
@@ -2265,15 +2341,14 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     if (f.x < 16) { f.x = 16; f.vx = Math.abs(f.vx) * 0.6; }
     if (f.x > W - 16) { f.x = W - 16; f.vx = -Math.abs(f.vx) * 0.6; }
 
-    // Collide with ALL visible page elements!
     let landed = null;
     if (f.vy >= 0) {
       for (const p of platforms) {
         if (f.x >= p.x + 3 && f.x <= p.x + p.w - 3 && prevY <= p.top + 8 && f.y >= p.top) {
           f.y = p.top;
           if (!f.grounded && f.vy > 110) {
-            const off = (f.x - p.cx) / Math.max(20, p.w * 0.5);
-            impulseEl(p.el, f.vx * 0.05, Math.min(68, f.vy * 0.16), off * 18);
+            f.landSquash = Math.min(1, f.vy / 380);
+            impulseEl(p.el, f.vx * 0.05, Math.min(68, f.vy * 0.16), ((f.x - p.cx) / Math.max(20, p.w * 0.5)) * 18);
             spawnDust(f.x, f.y, 4);
           }
           f.vy = 0;
@@ -2284,19 +2359,16 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     }
     f.grounded = landed;
 
-    // Check if fighter bumps any of the 4 signal dots!
     checkSignalDotHit(f.x, f.y - 18, f.vx, f.vy);
 
-    // Safety floor (keep inside visible viewport above bottom)
     const fallbackFloor = H - 36;
     if (f.y > fallbackFloor) {
-      f.y = fallbackFloor;
-      f.vy = 0;
+      if (!f.grounded && f.vy > 110) f.landSquash = Math.min(1, f.vy / 380);
+      f.y = fallbackFloor; f.vy = 0;
       f.grounded = { el: null, top: fallbackFloor };
     }
   }
 
-  // --- Crisp Classic 2D Articulated Stickman Renderer ---
   function drawStickman(f) {
     ctx.save();
     ctx.translate(f.x, f.y);
@@ -2307,100 +2379,90 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
 
     const dir = f.facing;
     const c = f.crouch;
-    const hipY = -12 + c * 4.5;
-    const shY = -23 + c * 6.5;
-    const headY = -29.5 + c * 7.5;
+    const edgeTop = f.mode === 'wall_cling' && f.clingTarget && f.clingTarget.edge === 'top';
+    const hipY = -12 + c * 4.8;
+    const shY = -23 + c * 7.2;
+    const headY = -29.5 + c * 8.2;
     const moving = Math.abs(f.vx) > 20 && f.grounded;
     const s1 = moving ? Math.sin(f.runPhase) : 0;
     const s2 = moving ? Math.sin(f.runPhase + Math.PI) : 0;
 
-    // Soft ground shadow
     if (f.grounded && !paused) {
       ctx.save();
       ctx.fillStyle = 'rgba(15,23,42,0.14)';
-      ctx.beginPath();
-      ctx.ellipse(0, 1, 10, 2.5, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.ellipse(0, 1, 10 + c * 2, 2.5, 0, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
 
-    // Legs (articulated knee bend!)
+    // Legs with realistic mid-air knee tuck & squat-jump bend!
     ctx.lineWidth = 2.6;
     ctx.beginPath();
     if (f.mode === 'wall_cling') {
       const dangle = Math.sin(t * 3 + f.side) * 2;
-      ctx.moveTo(0, hipY); ctx.lineTo(-dir * 4, -6); ctx.lineTo(-dir * 3 + dangle, 0);
-      ctx.moveTo(0, hipY); ctx.lineTo(dir * 3, -7); ctx.lineTo(dir * 1 + dangle * 0.5, -1);
+      if (edgeTop) {
+        ctx.moveTo(0, hipY); ctx.lineTo(-3 + dangle, -4); ctx.lineTo(-4 + dangle, 4);
+        ctx.moveTo(0, hipY); ctx.lineTo(3 + dangle * 0.6, -4); ctx.lineTo(4 + dangle * 0.6, 4);
+      } else {
+        ctx.moveTo(0, hipY); ctx.lineTo(-dir * 4, -6); ctx.lineTo(-dir * 3 + dangle, 0);
+        ctx.moveTo(0, hipY); ctx.lineTo(dir * 3, -7); ctx.lineTo(dir * 1 + dangle * 0.5, -1);
+      }
     } else if (!f.grounded) {
-      ctx.moveTo(0, hipY); ctx.lineTo(dir * 5, hipY + 5); ctx.lineTo(dir * 2, -2);
-      ctx.moveTo(0, hipY); ctx.lineTo(-dir * 5, hipY + 6); ctx.lineTo(-dir * 7, -1);
+      const tuck = Math.max(-1, Math.min(1, f.vy / 280));
+      ctx.moveTo(0, hipY); ctx.lineTo(dir * 6, hipY + 4 + tuck * 2); ctx.lineTo(dir * 1, hipY + 10);
+      ctx.moveTo(0, hipY); ctx.lineTo(-dir * 6, hipY + 5); ctx.lineTo(-dir * 9, hipY + 11 - tuck * 2);
     } else {
-      ctx.moveTo(0, hipY); ctx.lineTo(s1 * 6 + dir * c * 4, -6); ctx.lineTo(s1 * 8 + dir * c * 7, 0);
-      ctx.moveTo(0, hipY); ctx.lineTo(s2 * 6 - dir * c * 3, -6); ctx.lineTo(s2 * 8 - dir * c * 6, 0);
+      ctx.moveTo(0, hipY); ctx.lineTo(s1 * 6 + dir * c * 5, -6); ctx.lineTo(s1 * 8 + dir * c * 7, 0);
+      ctx.moveTo(0, hipY); ctx.lineTo(s2 * 6 - dir * c * 4, -6); ctx.lineTo(s2 * 8 - dir * c * 6, 0);
     }
     ctx.stroke();
 
-    // Torso (leans slightly toward motion/aim)
-    const lean = f.mode === 'wall_cling' ? -dir * 2 : dir * (moving ? 2.5 : 0.8);
-    ctx.beginPath();
-    ctx.moveTo(0, hipY);
-    ctx.lineTo(lean, shY);
-    ctx.stroke();
+    const lean = f.mode === 'wall_cling' ? (edgeTop ? 0 : -dir * 2) : dir * (moving ? 2.8 : 0.8 + c * 2);
+    ctx.beginPath(); ctx.moveTo(0, hipY); ctx.lineTo(lean, shY); ctx.stroke();
 
-    // Crisp 2D circle head + small headband dot
-    ctx.beginPath();
-    ctx.arc(lean, headY, 5.2, 0, Math.PI * 2);
-    ctx.fill();
-    // Accent headband tie
-    ctx.strokeStyle = f.accent;
-    ctx.lineWidth = 1.9;
+    // Head + headband tie
+    ctx.beginPath(); ctx.arc(lean, headY, 5.2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = f.accent; ctx.lineWidth = 1.9;
     ctx.beginPath();
     ctx.moveTo(lean - dir * 4.2, headY - 1);
     ctx.quadraticCurveTo(lean - dir * 9, headY - 1 + Math.sin(t * 9 + f.side) * 2.5, lean - dir * 13, headY + 1 + Math.cos(t * 8 + f.side) * 2.5);
     ctx.stroke();
 
     // Off-arm
-    ctx.strokeStyle = f.color;
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = f.color; ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.moveTo(lean, shY + 1);
-    if (f.mode === 'wall_cling') ctx.lineTo(-dir * 9, headY - 2);
-    else if (f.weapon === 'bow') ctx.lineTo(lean + Math.cos(f.aimAngle) * 7, shY + 1 + Math.sin(f.aimAngle) * 7);
-    else ctx.lineTo(lean - dir * 7, shY + 8);
+    if (f.mode === 'wall_cling') {
+      if (edgeTop) ctx.lineTo(lean - 7, headY - 8);
+      else ctx.lineTo(-dir * 9, headY - 2);
+    } else if (f.weapon === 'bow') {
+      ctx.lineTo(lean + Math.cos(f.aimAngle) * 7, shY + 1 + Math.sin(f.aimAngle) * 7);
+    } else {
+      ctx.lineTo(lean - dir * 7, shY + 8);
+    }
     ctx.stroke();
 
-    // Weapon arm aimed directly at opponent!
+    // Weapon arm aimed at opponent
     ctx.save();
     ctx.translate(lean, shY + 1);
     const swing = f.attackTimer > 0 && (f.weapon === 'sword' || f.weapon === 'dagger')
       ? dir * (0.9 - (f.attackTimer / 0.24) * 1.8)
       : 0;
     ctx.rotate(f.aimAngle + swing);
-    // Arm
-    ctx.strokeStyle = f.color;
-    ctx.lineWidth = 2.3;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(10, 0);
-    ctx.stroke();
+    ctx.strokeStyle = f.color; ctx.lineWidth = 2.3;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(10, 0); ctx.stroke();
 
     if (f.weapon === 'sword') {
-      ctx.strokeStyle = f.accent;
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = f.accent; ctx.lineWidth = 2.2;
       ctx.beginPath(); ctx.moveTo(10, -4); ctx.lineTo(10, 4); ctx.stroke();
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#334155'; ctx.lineWidth = 2.2;
       ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(31, 0); ctx.stroke();
     } else if (f.weapon === 'dagger') {
-      ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#475569'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(21, 0); ctx.stroke();
     } else if (f.weapon === 'bow') {
-      ctx.strokeStyle = '#78350f';
-      ctx.lineWidth = 2.1;
+      ctx.strokeStyle = '#78350f'; ctx.lineWidth = 2.1;
       ctx.beginPath(); ctx.arc(7, 0, 10, -1.1, 1.1); ctx.stroke();
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(11.5, -8.8); ctx.lineTo(f.attackTimer > 0 ? 4 : 9, 0); ctx.lineTo(11.5, 8.8); ctx.stroke();
     } else if (f.weapon === 'gun') {
       ctx.fillStyle = '#1e293b';
@@ -2431,23 +2493,16 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
 
     ctx.clearRect(0, 0, W, H);
 
-    // Projectiles (parabolic arrows & aimed bullets)
     for (let i = projectiles.length - 1; i >= 0; i--) {
       const pr = projectiles[i];
       pr.life -= dt;
       if (pr.g) pr.vy += pr.g * dt;
-      pr.x += pr.vx * dt;
-      pr.y += pr.vy * dt;
-
-      // Check signal dots!
+      pr.x += pr.vx * dt; pr.y += pr.vy * dt;
       checkSignalDotHit(pr.x, pr.y, pr.vx, pr.vy);
 
-      // Check platform wobble on projectile pass/hit
       for (const p of platforms) {
-        if (pr.x >= p.x && pr.x <= p.x + p.w && pr.y >= p.top && pr.y <= p.bottom) {
-          if (pr.kind === 'bullet' && pr.life < 1.05 && Math.random() < 0.12) {
-            impulseEl(p.el, pr.vx * 0.015, 6, 0);
-          }
+        if (pr.x >= p.x && pr.x <= p.x + p.w && pr.y >= p.top && pr.y <= p.bottom && pr.kind === 'bullet' && Math.random() < 0.12) {
+          impulseEl(p.el, pr.vx * 0.015, 6, 0);
         }
       }
 
@@ -2465,79 +2520,51 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
       }
 
       ctx.save();
-      const ang = Math.atan2(pr.vy, pr.vx);
       ctx.translate(pr.x, pr.y);
-      ctx.rotate(ang);
+      ctx.rotate(Math.atan2(pr.vy, pr.vx));
       if (pr.kind === 'arrow') {
-        ctx.strokeStyle = pr.color;
-        ctx.lineWidth = 1.9;
+        ctx.strokeStyle = pr.color; ctx.lineWidth = 1.9;
         ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(8, 0); ctx.stroke();
         ctx.fillStyle = '#475569';
         ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(4, -2.8); ctx.lineTo(4, 2.8); ctx.closePath(); ctx.fill();
-        // Fletching
-        ctx.strokeStyle = pr.owner.accent;
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = pr.owner.accent; ctx.lineWidth = 1.4;
         ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(-16, -3); ctx.moveTo(-12, 0); ctx.lineTo(-16, 3); ctx.stroke();
       } else {
-        ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 2.6;
-        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
         ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(4, 0); ctx.stroke();
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
         ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(4, 0); ctx.stroke();
       }
       ctx.restore();
     }
 
-    // Gun shell casings
     for (let i = shells.length - 1; i >= 0; i--) {
       const sh = shells[i];
-      sh.life -= dt;
-      if (sh.life <= 0) { shells.splice(i, 1); continue; }
+      sh.life -= dt; if (sh.life <= 0) { shells.splice(i, 1); continue; }
       sh.vy += 620 * dt; sh.x += sh.vx * dt; sh.y += sh.vy * dt; sh.rot += sh.vrot * dt;
-      ctx.save();
-      ctx.translate(sh.x, sh.y); ctx.rotate(sh.rot);
-      ctx.globalAlpha = Math.max(0, sh.life);
-      ctx.fillStyle = '#d97706';
-      ctx.fillRect(-2, -1, 4, 2);
-      ctx.restore();
+      ctx.save(); ctx.translate(sh.x, sh.y); ctx.rotate(sh.rot); ctx.globalAlpha = Math.max(0, sh.life);
+      ctx.fillStyle = '#d97706'; ctx.fillRect(-2, -1, 4, 2); ctx.restore();
     }
 
-    // Melee slashes
     for (let i = slashes.length - 1; i >= 0; i--) {
       const sl = slashes[i];
-      sl.life -= dt;
-      if (sl.life <= 0) { slashes.splice(i, 1); continue; }
+      sl.life -= dt; if (sl.life <= 0) { slashes.splice(i, 1); continue; }
       const p = sl.life / sl.max;
-      ctx.save();
-      ctx.translate(sl.x, sl.y);
-      ctx.rotate(sl.ang);
-      ctx.globalAlpha = p;
-      ctx.strokeStyle = sl.color;
-      ctx.lineWidth = 3.6 * p;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(0, 0, sl.r, -0.7, 0.7);
-      ctx.stroke();
-      ctx.restore();
+      ctx.save(); ctx.translate(sl.x, sl.y); ctx.rotate(sl.ang); ctx.globalAlpha = p;
+      ctx.strokeStyle = sl.color; ctx.lineWidth = 3.6 * p; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(0, 0, sl.r, -0.7, 0.7); ctx.stroke(); ctx.restore();
     }
 
     drawStickman(left);
     drawStickman(right);
 
-    // Particles
     for (let i = particles.length - 1; i >= 0; i--) {
       const pt = particles[i];
-      pt.life -= dt;
-      if (pt.life <= 0) { particles.splice(i, 1); continue; }
+      pt.life -= dt; if (pt.life <= 0) { particles.splice(i, 1); continue; }
       pt.x += pt.vx * dt; pt.y += pt.vy * dt;
       if (pt.kind === 'spark') pt.vy += 420 * dt;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, pt.life / pt.max);
-      ctx.fillStyle = pt.color;
-      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
+      ctx.save(); ctx.globalAlpha = Math.max(0, pt.life / pt.max); ctx.fillStyle = pt.color;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
     }
   }
 
@@ -2546,8 +2573,8 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     const iw = platforms.find(p => p.isInput) || platforms[0];
     const cx = iw ? iw.cx : W * 0.5;
     const ty = iw ? iw.top : H * 0.35;
-    left.x = cx - 72; left.y = ty;
-    right.x = cx + 72; right.y = ty;
+    left.x = cx - 80; left.y = ty;
+    right.x = cx + 80; right.y = ty;
     setPauseState(computeShouldPause());
     requestAnimationFrame(loop);
   }, 120);
