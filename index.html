@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14532d">
+  <meta name="description" content="Tra cứu đơn Sapo bằng mã đơn hoặc mã vận đơn">
+  <title>Tra đơn nhanh · Sapo</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="late-orders-trigger" type="button" class="late-trigger-btn calm" aria-label="Xem danh sách đơn trễ"><span>Đơn trễ</span><span id="late-trigger-count" class="late-trigger-count hidden">0</span></button>
+        <button id="soon-orders-trigger" type="button" class="soon-trigger-btn calm" aria-label="Xem danh sách đơn sắp trễ"><span>Sắp trễ</span><span id="soon-trigger-count" class="soon-trigger-count hidden">0</span></button>
+      </div>
+      <button id="nhap-trigger" type="button" class="nhap-trigger-btn" aria-label="Mở sổ nhập hàng"><span>Nhập hàng</span><span id="nhap-trigger-count" class="nhap-trigger-count hidden">0</span></button>
+      <div id="printer-status" class="printer-status" role="status" aria-label="Trạng thái kết nối"><span class="printer-dot printer-agent-dot shape-circle" title="Máy in (tròn)"></span><span class="printer-dot printer-bridge-dot shape-square" title="Sapo Bridge (vuông)"></span><span class="printer-dot printer-ascam-dot shape-diamond" title="ASCAM (thoi)"></span><span class="printer-dot printer-zalo-dot shape-triangle" title="Zalo Bot (tam giác)"></span></div>
+    </header>
+    <section id="search-panel" class="hidden">
+      <section class="search-card">
+        <div class="eyebrow"></div>
+        <div class="search-card-head">
+          <h2 class="search-title-anim">Tìm kiếm<span class="typing-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></h2>
+          <div class="search-card-controls">
+            <button id="cancel-filter-btn" type="button" class="cancel-filter-btn" aria-expanded="false" aria-controls="cancel-panel" aria-label="Yêu cầu hủy: 0" title="Yêu cầu hủy"><span>Yêu cầu hủy</span><span id="cancel-filter-count" class="cancel-filter-count">0</span></button>
+            <button id="carrier-filter-btn" type="button" class="carrier-filter-btn" aria-expanded="false" aria-controls="carrier-panel"><span>ĐVVC</span><span id="carrier-filter-count" class="carrier-filter-count hidden">0</span><span class="carrier-caret" aria-hidden="true">▾</span></button>
+          </div>
+        </div>
+        <div id="cancel-panel" class="cancel-panel hidden" role="region" aria-label="Danh sách đơn yêu cầu hủy">
+          <div class="cancel-panel-head">
+            <span class="cancel-panel-title">Yêu cầu huỷ đơn</span>
+            <button id="cancel-refresh-btn" type="button" class="cancel-refresh-btn" title="Tải lại">↻ Tải lại</button>
+          </div>
+          <div id="cancel-list" class="cancel-list"><p class="cancel-empty">Đang tải...</p></div>
+        </div>
+        <div id="carrier-panel" class="carrier-panel hidden" role="group" aria-label="Chọn đơn vị vận chuyển">
+          <div class="carrier-grid">
+            <label class="carrier-opt"><input type="checkbox" value="SPX"><span>SPX</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="SPX Instant"><span>SPX Instant</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="GHN"><span>GHN</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="Green SM"><span>Green SM</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="Viettel Post"><span>Viettel Post</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="Grab"><span>Grab</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="VNPost"><span>VNPost</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="Hỏa tốc"><span>Hỏa tốc</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="SPX cồng kềnh"><span>SPX cồng kềnh</span></label>
+            <label class="carrier-opt"><input type="checkbox" value="Ahamove"><span>Ahamove</span></label>
+          </div>
+          <div class="carrier-panel-actions">
+            <button id="carrier-clear-btn" type="button" class="carrier-clear-btn">Bỏ chọn</button>
+            <button id="carrier-apply-btn" type="button" class="carrier-apply-btn">Tìm kiếm</button>
+          </div>
+        </div>
+        <p class="muted"></p>
+        <form id="search-form" class="search-form">
+          <section id="scanner-panel" class="scanner-panel hidden" aria-label="Quét mã QR">
+            <video id="qr-video" autoplay muted playsinline></video>
+            <p class="muted"></p>
+          </section>
+          <div class="input-wrap">
+            <span aria-hidden="true">⌕</span>
+            <input id="last4" type="search" inputmode="text" maxlength="200" placeholder="" autocomplete="off" aria-label="Mã đơn hoặc mã vận đơn">
+            <div id="stickman-duel" class="stickman-duel" aria-hidden="true">
+              <svg viewBox="0 0 220 44" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
+                <!-- Ground line subtle dust -->
+                <line x1="20" y1="39" x2="200" y2="39" stroke="#d5e2d8" stroke-width="1.2" stroke-linecap="round"/>
+
+                <!-- Left Fighter (Green) -->
+                <g class="duel-left">
+                  <g class="left-body">
+                    <!-- Scarf / headband tail -->
+                    <path class="scarf-l" d="M62 12 Q52 10 47 15" stroke="#22c55e" stroke-width="2" stroke-linecap="round"/>
+                    <!-- Head -->
+                    <circle cx="66" cy="11" r="4.2" fill="#166534"/>
+                    <!-- Torso -->
+                    <line x1="66" y1="15" x2="65" y2="27" stroke="#166534" stroke-width="2.4" stroke-linecap="round"/>
+                    <!-- Legs -->
+                    <path class="leg-l1" d="M65 27 L58 38" stroke="#166534" stroke-width="2.2" stroke-linecap="round"/>
+                    <path class="leg-l2" d="M65 27 L72 38" stroke="#166534" stroke-width="2.2" stroke-linecap="round"/>
+                    <!-- Back arm -->
+                    <path d="M66 19 L57 23" stroke="#166534" stroke-width="2" stroke-linecap="round"/>
+                    <!-- Sword arm + Sword -->
+                    <g class="sword-arm-l">
+                      <line x1="66" y1="19" x2="77" y2="18" stroke="#166534" stroke-width="2.1" stroke-linecap="round"/>
+                      <line x1="77" y1="15" x2="77" y2="21" stroke="#14532d" stroke-width="2" stroke-linecap="round"/>
+                      <path d="M77 18 L104 9" stroke="#475569" stroke-width="2.1" stroke-linecap="round"/>
+                      <path d="M84 15.6 L102 9.6" stroke="#e2e8f0" stroke-width="0.9" stroke-linecap="round"/>
+                    </g>
+                  </g>
+                </g>
+
+                <!-- Right Fighter (Amber) -->
+                <g class="duel-right">
+                  <g class="right-body">
+                    <!-- Scarf / headband tail -->
+                    <path class="scarf-r" d="M158 12 Q168 10 173 15" stroke="#f59e0b" stroke-width="2" stroke-linecap="round"/>
+                    <!-- Head -->
+                    <circle cx="154" cy="11" r="4.2" fill="#b45309"/>
+                    <!-- Torso -->
+                    <line x1="154" y1="15" x2="155" y2="27" stroke="#b45309" stroke-width="2.4" stroke-linecap="round"/>
+                    <!-- Legs -->
+                    <path class="leg-r1" d="M155 27 L162 38" stroke="#b45309" stroke-width="2.2" stroke-linecap="round"/>
+                    <path class="leg-r2" d="M155 27 L148 38" stroke="#b45309" stroke-width="2.2" stroke-linecap="round"/>
+                    <!-- Back arm -->
+                    <path d="M154 19 L163 23" stroke="#b45309" stroke-width="2" stroke-linecap="round"/>
+                    <!-- Sword arm + Sword -->
+                    <g class="sword-arm-r">
+                      <line x1="154" y1="19" x2="143" y2="18" stroke="#b45309" stroke-width="2.1" stroke-linecap="round"/>
+                      <line x1="143" y1="15" x2="143" y2="21" stroke="#92400e" stroke-width="2" stroke-linecap="round"/>
+                      <path d="M143 18 L116 9" stroke="#475569" stroke-width="2.1" stroke-linecap="round"/>
+                      <path d="M136 15.6 L118 9.6" stroke="#e2e8f0" stroke-width="0.9" stroke-linecap="round"/>
+                    </g>
+                  </g>
+                </g>
+
+                <!-- Clash Sparks & Flash at center -->
+                <g class="clash-sparks">
+                  <circle cx="110" cy="14" r="3" fill="#fde047" opacity="0.9"/>
+                  <line x1="110" y1="6" x2="110" y2="1" stroke="#f59e0b" stroke-width="1.6" stroke-linecap="round"/>
+                  <line x1="104" y1="9" x2="99" y2="5" stroke="#facc15" stroke-width="1.5" stroke-linecap="round"/>
+                  <line x1="116" y1="9" x2="121" y2="5" stroke="#facc15" stroke-width="1.5" stroke-linecap="round"/>
+                  <line x1="103" y1="17" x2="97" y2="20" stroke="#fb923c" stroke-width="1.4" stroke-linecap="round"/>
+                  <line x1="117" y1="17" x2="123" y2="20" stroke="#fb923c" stroke-width="1.4" stroke-linecap="round"/>
+                  <line x1="110" y1="21" x2="110" y2="26" stroke="#fde047" stroke-width="1.3" stroke-linecap="round"/>
+                </g>
+                <g class="clash-ring">
+                  <circle cx="110" cy="14" r="8" stroke="#fbbf24" stroke-width="1.4" fill="none"/>
+                </g>
+                <!-- Foot dust puffs -->
+                <circle class="dust-l" cx="56" cy="37" r="2.2" fill="#cbd5e1"/>
+                <circle class="dust-r" cx="164" cy="37" r="2.2" fill="#cbd5e1"/>
+              </svg>
+            </div>
+            <button id="clear" type="button" class="clear-button" aria-label="Xóa">×</button>
+          </div>
+          <button id="custom-qr-button" class="custom-qr-button" type="button" aria-label="Tạo mã QR từ nội dung ô tìm kiếm" title="Tạo QR bất kỳ"><span>Tạo</span><span>QR</span></button>
+          <button id="scan-button" class="scan-button" type="button" aria-label="Quét mã QR">QR</button>
+        </form>
+      </section>
+      <section id="custom-qr-panel" class="custom-qr-panel hidden" aria-live="polite">
+        <div class="custom-qr-head">
+          <strong>Mã QR tùy chỉnh</strong>
+          <button id="custom-qr-close" type="button" class="custom-qr-close" aria-label="Đóng">×</button>
+        </div>
+        <div class="custom-qr-preview">
+          <img id="custom-qr-img" alt="Mã QR tùy chỉnh">
+        </div>
+        <div id="custom-qr-text" class="custom-qr-text"></div>
+        <div class="custom-qr-actions">
+          <button id="custom-qr-print" type="button" class="print-button">In QR</button>
+        </div>
+      </section>
+      <div class="scope-tabs" role="tablist" aria-label="Phạm vi đơn hàng">
+        <button type="button" class="scope-tab active" data-scope="hot" role="tab" aria-selected="true">Hỏa tốc</button>
+        <button type="button" class="scope-tab" data-scope="all" role="tab" aria-selected="false">Tất cả</button>
+      </div>
+      <section id="results-section" class="results-section hidden" aria-live="polite">
+        <div class="results-heading"><div><h2>Kết quả tra cứu</h2><p id="result-subtitle" class="muted"></p></div><span id="result-count" class="count-pill">0 đơn</span></div>
+        <div id="results"></div>
+      </section>
+    </section>
+    <section id="late-orders-panel" class="late-orders-panel hidden" aria-live="polite">
+      <div class="late-toolbar">
+        <button id="late-back-button" type="button" class="late-back-btn late-icon-btn" aria-label="Quay lại tra cứu" title="Quay lại"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="late-title-wrap">
+          <div id="late-date-summary" class="late-date-summary">Đang tải…</div>
+          <p id="late-subtitle" class="muted">Đang quét đơn trên Sapo…</p>
+        </div>
+        <button id="late-refresh-button" type="button" class="late-refresh-btn late-icon-btn" aria-label="Làm mới đơn trễ" title="Làm mới"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
+      </div>
+      <div id="late-filter-bar" class="late-filter-bar" role="tablist" aria-label="Lọc đơn trễ">
+        <button type="button" class="late-filter-pill active" data-late-filter="all">Tất cả <span id="late-count-all">0</span></button>
+        <button type="button" class="late-filter-pill" data-late-filter="unpacked">Chưa gói <span id="late-count-unpacked">0</span></button>
+        <button type="button" class="late-filter-pill" data-late-filter="packed">Đã gói <span id="late-count-packed">0</span></button>
+      </div>
+      <div id="late-results"></div>
+    </section>
+    <section id="nhap-panel" class="nhap-panel hidden" aria-live="polite">
+      <div class="nhap-toolbar">
+        <button id="nhap-back-button" type="button" class="nhap-icon-btn" aria-label="Quay lại tra cứu" title="Quay lại"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="nhap-title-wrap">
+          <h2>Nhập hàng</h2>
+          <p id="nhap-subtitle" class="muted">Nhập mã SKU hoặc tên hàng</p>
+        </div>
+        <button id="nhap-refresh-button" type="button" class="nhap-icon-btn" aria-label="Làm mới" title="Làm mới"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
+      </div>
+      <div class="nhap-top-row">
+        <button id="nhap-import-btn" type="button" class="nhap-import-icon-btn" aria-label="Import JSON" title="Import JSON">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        </button>
+        <div class="nhap-date-wrap" id="nhap-date-wrap">
+          <svg class="nhap-date-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span class="nhap-date-placeholder" aria-hidden="true">Chọn ngày...</span>
+          <input id="nhap-date" type="date" class="nhap-date-input" aria-label="Lọc theo ngày">
+          <button id="nhap-date-clear" type="button" class="nhap-date-clear hidden" aria-label="Xoá lọc ngày">×</button>
+        </div>
+        <button id="nhap-sort-btn" type="button" class="nhap-sort-btn sort-desc" aria-label="Đảo thứ tự ngày" title="Đang xếp: Mới → Cũ (bấm để đảo)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <g class="arrow-up"><line x1="8" y1="19" x2="8" y2="5"/><polyline points="4 9 8 5 12 9"/></g>
+            <g class="arrow-down"><line x1="16" y1="5" x2="16" y2="19"/><polyline points="12 15 16 19 20 15"/></g>
+          </svg>
+        </button>
+        <input id="nhap-import-file" type="file" accept="application/json,.json" class="hidden">
+      </div>
+      <form id="nhap-search-form" class="nhap-search-row">
+        <div class="nhap-search-wrap">
+          <span class="nhap-search-glyph" aria-hidden="true">⌕</span>
+          <input id="nhap-search" type="search" placeholder="Tìm kiếm..." autocomplete="off" aria-label="Tìm mã SKU hoặc tên hàng">
+          <button id="nhap-search-clear" type="button" class="clear-button" aria-label="Xóa tìm">×</button>
+        </div>
+        <button id="nhap-search-btn" type="submit" class="nhap-search-btn" aria-label="Tìm kiếm">Tìm</button>
+      </form>
+      <div class="scope-tabs nhap-scope-tabs" role="tablist" aria-label="Chế độ xem nhập hàng">
+        <button id="nhap-tab-list" type="button" class="scope-tab active" role="tab" aria-selected="true">Theo phiếu</button>
+        <button id="nhap-tab-total" type="button" class="scope-tab" role="tab" aria-selected="false">Cộng dồn</button>
+      </div>
+      <div id="nhap-results"></div>
+    </section>
+    <div id="status" class="status" role="status"></div>
+    <footer></footer>
+  </main>
+  <script src="/vendor/qrcode.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</body>
+</html>
