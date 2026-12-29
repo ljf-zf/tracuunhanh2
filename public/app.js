@@ -1832,7 +1832,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   setTimeout(dismiss, 3400);
 };
 
-// === v32: Smoke-Vanish (3s Idle Fire Respawn), Guaranteed Exact-Height Climb (Zigzag/Arc/Straight/Rocket) & Complete 2D Stickman Arena ===
+// === v33: Smoke-Vanish (3s Idle Fire Respawn), Guaranteed Exact-Height Climb (Zigzag/Arc/Straight/Rocket) & Complete 2D Stickman Arena ===
 (function initStickmanArenaV31Final() {
   const canvas = $('duel-canvas');
   const input = $('last4');
@@ -1936,9 +1936,11 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
 
   function pickRandomArenaPlatform(excludeEl = null) {
     updatePlatforms();
-    const pool = platforms.filter(p => p.el !== excludeEl);
-    if (pool.length) return pool[Math.floor(Math.random() * pool.length)];
-    if (platforms.length) return platforms[Math.floor(Math.random() * platforms.length)];
+    // 90% focus on search card / input / buttons / tabs; rarely touch topbar
+    const mainPool = platforms.filter(p => p.el !== excludeEl && p.top > 115 && !p.el?.classList?.contains('order-card'));
+    if (mainPool.length) return mainPool[Math.floor(Math.random() * mainPool.length)];
+    const fallback = platforms.filter(p => p.el !== excludeEl);
+    if (fallback.length) return fallback[Math.floor(Math.random() * fallback.length)];
     return { x: W * 0.25, w: W * 0.5, cx: W * 0.5, top: H * 0.36, el: null };
   }
   function pickRandomTopPlatform() { return pickRandomArenaPlatform(null); }
@@ -2195,33 +2197,30 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   }
 
   function launchClimbToUpper(f) {
-    // Prefer middle/input/lower platforms so they don't camp on Đơn trễ / Sắp trễ!
-    const midPool = platforms.filter(p => p.top > 110);
-    const target = midPool.length ? midPool[Math.floor(Math.random() * midPool.length)] : pickRandomArenaPlatform(f.grounded?.el);
-    const dy = Math.max(60, f.y - target.top);
-    const roll = Math.random();
-    const style = roll < 0.65 ? 'zigzag' : (roll < 0.85 ? 'arc' : 'straight');
-    f.climbCooldown = 3.2 + Math.random() * 1.5;
+    const iwRef = platforms.find(p => p.isInput);
+    const target = iwRef || pickRandomArenaPlatform(f.grounded?.el);
+    const dy = Math.max(50, f.y - target.top);
+    const style = Math.random() < 0.85 ? 'zigzag' : 'arc';
+    f.climbCooldown = 3.0 + Math.random() * 1.4;
     f.lowTime = 0;
     f.grounded = null;
 
     if (style === 'zigzag') {
       f.mode = 'zigzag_climb';
       f.targetPlat = target;
-      f.zigzagBounces = dy > 220 ? 3 : 2;
+      f.zigzagBounces = Math.max(2, Math.min(5, Math.ceil(dy / 115)));
       const dir = f.x < W * 0.5 ? -1 : 1;
-      f.vx = dir * 270;
-      f.vy = jumpSpeedForHeight(dy * 0.48, 1.08);
+      f.vx = dir * 320;
+      // Controlled per-hop height so it cleanly zips left->right->left->right without shooting over the top!
+      f.vy = Math.max(-460, jumpSpeedForHeight(Math.min(135, dy * 0.42), 1.04));
       f.facing = dir;
       spawnDust(f.x, f.y, 6);
-    } else if (style === 'arc') {
-      const vy = jumpSpeedForHeight(dy, 1.06);
-      const airT = Math.max(0.35, Math.abs(vy) / GRAVITY * 1.5);
+    } else {
+      const clampedDy = Math.min(260, dy);
+      const vy = Math.max(-620, jumpSpeedForHeight(clampedDy, 1.02));
+      const airT = Math.max(0.38, Math.abs(vy) / GRAVITY * 1.5);
       const vx = Math.max(-320, Math.min(320, (target.cx - f.x) / airT));
       startSquatJump(f, vx, vy);
-    } else {
-      const vy = jumpSpeedForHeight(dy, 1.08);
-      startSquatJump(f, (target.cx - f.x) * 0.4, vy);
     }
   }
 
@@ -2279,26 +2278,33 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
       return;
     }
 
-    // Zigzag wall-bounce climb!
+    // Zigzag wall-bounce climb (left -> right -> left -> right cleanly onto search bar!)
     if (f.mode === 'zigzag_climb') {
       f.vy += GRAVITY * dt;
       f.x += f.vx * dt;
       f.y += f.vy * dt;
+      const tgtY = (f.targetPlat && f.targetPlat.top) || (iwRef ? iwRef.top : H * 0.32);
       if ((f.x <= 18 && f.vx < 0) || (f.x >= W - 18 && f.vx > 0)) {
         f.x = f.x <= 18 ? 18 : W - 18;
         f.zigzagBounces--;
-        const tgtY = (f.targetPlat && f.targetPlat.top) || (iwRef ? iwRef.top : H * 0.3);
-        const remDy = Math.max(40, f.y - tgtY);
-        f.vx = -Math.sign(f.vx) * 280;
-        f.vy = jumpSpeedForHeight(remDy, 1.12);
-        f.facing = Math.sign(f.vx);
+        const remDy = Math.max(30, f.y - tgtY);
+        const dirNext = f.x <= 18 ? 1 : -1;
+        f.vx = dirNext * 310;
+        // Each wall-kick hops at most ~130px vertically — crisp Z-shape, never blasts off top!
+        f.vy = Math.max(-470, jumpSpeedForHeight(Math.min(130, remDy * 0.85), 1.04));
+        f.facing = dirNext;
         spawnDust(f.x, f.y - 8, 6);
-        spawnSparks(f.x, f.y - 8, f.accent, 6);
-        if (f.zigzagBounces <= 0 || f.y <= tgtY + 20) {
+        spawnSparks(f.x, f.y - 8, f.accent, 5);
+        if (f.zigzagBounces <= 0 || f.y <= tgtY + 24) {
           f.mode = 'chase'; f.lowTime = 0;
+          f.vx = dirNext * 190;
+          f.vy = Math.max(f.vy, -130);
         }
       }
-      if (f.y <= highThresholdY - 40) { f.mode = 'chase'; f.lowTime = 0; }
+      if (f.y <= tgtY - 12 && f.vy < 0) {
+        f.mode = 'chase'; f.lowTime = 0;
+        f.vy = Math.max(f.vy, -90);
+      }
       return;
     }
 
@@ -2332,12 +2338,15 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
       const nextP = pickRandomArenaPlatform(f.grounded?.el);
       const dxMove = nextP.cx - f.x;
       const dyMove = f.y - nextP.top;
-      if (dyMove > 90) {
+      if (dyMove > 110) {
         launchClimbToUpper(f);
         if (f.mode === 'zigzag_climb') return;
       } else {
         const dirM = dxMove >= 0 ? 1 : -1;
-        startSquatJump(f, dirM * Math.min(240, Math.max(120, Math.abs(dxMove) * 1.1)), dyMove > 20 ? jumpSpeedForHeight(dyMove, 1.05) : -260);
+        // Horizontal burst/slide across the screen instead of sky-jumping!
+        f.vx = dirM * (220 + Math.random() * 90);
+        f.facing = dirM;
+        spawnDust(f.x, f.y, 5);
       }
     }
 
@@ -2349,7 +2358,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
 
     // Fun search-box dive
     if (f.grounded && iwRef && f.portalCooldown <= 0 && Math.abs(f.y - iwRef.top) < 12 &&
-        f.x > iwRef.x + 22 && f.x < iwRef.x + iwRef.w - 22 && Math.random() < 0.012) {
+        f.x > iwRef.x + 22 && f.x < iwRef.x + iwRef.w - 22 && Math.random() < 0.022) {
       f.portalCooldown = 6 + Math.random() * 5;
       f.mode = 'portal_dive'; f.modeTimer = 0.4; f.vy = 180; f.vx = 0;
       spawnDust(f.x, iwRef.top + 4, 6);
@@ -2422,8 +2431,8 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
         }
         if (f.grounded && f.jumpCooldown <= 0) {
           const foeAbove = foe.y < f.y - 36;
-          if ((foeAbove && f.y - foe.y > 55) || Math.random() < 0.006) {
-            const up = foeAbove ? jumpSpeedForHeight(f.y - foe.y + 30, 1.1) : -340;
+          if ((foeAbove && f.y - foe.y > 72 && Math.random() < 0.08) || Math.random() < 0.0025) {
+            const up = foeAbove ? Math.max(-470, jumpSpeedForHeight(Math.min(140, f.y - foe.y + 15), 1.03)) : -290;
             startSquatJump(f, (dx >= 0 ? 1 : -1) * (120 + Math.random() * 70), up);
           }
         }
@@ -2434,8 +2443,9 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
             slashes.push({ x: f.x, y: f.y - 18, ang: f.aimAngle, r: f.weapon === 'dagger' ? 22 : 34, color: f.accent, life: 0.16, max: 0.16 });
             if (dist < 60) {
               spawnSparks((f.x + foe.x) / 2, (f.y + foe.y) / 2 - 18, '#facc15', 10);
-              foe.vx += (dx >= 0 ? 1 : -1) * (f.weapon === 'dagger' ? 110 : 155);
-              foe.vy = Math.min(foe.vy, -80);
+              foe.vx += (dx >= 0 ? 1 : -1) * (f.weapon === 'dagger' ? 190 : 265);
+              foe.vy = Math.min(foe.vy, -35);
+              spawnDust(foe.x, foe.y, 5);
               hitstop = 0.03;
             }
             f.comboLeft--;
@@ -2469,6 +2479,8 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     f.runPhase += Math.abs(f.vx) * dt * 0.12;
     if (f.x < 16) { f.x = 16; f.vx = Math.abs(f.vx) * 0.6; }
     if (f.x > W - 16) { f.x = W - 16; f.vx = -Math.abs(f.vx) * 0.6; }
+    // Soft ceiling so battles focus around Tìm kiếm / ĐVVC / Yêu cầu hủy / Tabs instead of camping on Đơn trễ
+    if (f.y < 108 && f.vy < 0) { f.vy = Math.abs(f.vy) * 0.25; }
 
     let landed = null;
     if (f.vy >= 0) {
