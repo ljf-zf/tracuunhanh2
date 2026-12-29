@@ -1832,8 +1832,8 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   setTimeout(dismiss, 3400);
 };
 
-// === v27: High-Detail 3D-Shaded Articulated Fighters, Cloth Physics, Smoke Dash & Smart Pause ===
-(function initInteractiveStickmanCinemaV27() {
+// === v28: Crisp Flexible 2D Stickmen, Smart Range Weapons, Full-Page Elements & Falling Signal Dots ===
+(function initStickmanArenaV28() {
   const canvas = $('duel-canvas');
   const input = $('last4');
   if (!canvas || !input) return;
@@ -1855,14 +1855,13 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   resize();
   window.addEventListener('resize', resize);
 
-  // --- Smart Pause: leap & cling to both phone edges on ANY overlay/input/interaction ---
+  // --- Smart Pause ---
   let paused = false;
   let userActiveUntil = 0;
 
   function isPanelOpen(id) {
     const el = document.getElementById(id);
-    if (!el) return false;
-    if (el.classList.contains('hidden')) return false;
+    if (!el || el.classList.contains('hidden')) return false;
     const cs = window.getComputedStyle(el);
     return cs.display !== 'none' && cs.visibility !== 'hidden' && el.offsetHeight > 4;
   }
@@ -1871,14 +1870,8 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     if (document.activeElement === input) return true;
     if (String(input.value || '').trim().length > 0) return true;
     if (!isPanelOpen('search-panel')) return true;
-    // Pause when any overlay/drawer/dropdown panel is open
-    const blocking = [
-      'nhap-panel', 'late-panel', 'soon-panel', 'cancel-panel',
-      'carrier-panel', 'custom-qr-panel', 'scanner-panel'
-    ];
-    for (const id of blocking) {
-      if (isPanelOpen(id)) return true;
-    }
+    const blocking = ['nhap-panel', 'late-panel', 'soon-panel', 'cancel-panel', 'carrier-panel', 'custom-qr-panel', 'scanner-panel'];
+    for (const id of blocking) if (isPanelOpen(id)) return true;
     if (performance.now() < userActiveUntil) return true;
     return false;
   }
@@ -1886,694 +1879,535 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   function setPauseState(next) {
     if (next && !paused) {
       paused = true;
-      launchToWall(left);
-      launchToWall(right);
+      for (const f of [left, right]) {
+        if (f.mode === 'wall_cling') continue;
+        f.mode = 'wall_leap';
+        const tx = f.side < 0 ? 11 : W - 11;
+        f.vx = (tx - f.x) * 3.2;
+        f.vy = -210;
+        f.grounded = null;
+        spawnDust(f.x, f.y - 6, 4);
+      }
     } else if (!next && paused) {
       paused = false;
       updatePlatforms();
-      const iw = platforms.find(p => p.isInput);
+      const iw = platforms.find(p => p.isInput) || platforms[0];
       const cx = iw ? iw.cx : W * 0.5;
-      const ty = iw ? iw.top : H * 0.35;
-      left.mode = 'air';
-      left.diveAlpha = 1;
-      left.vx = Math.max(180, (cx - 56 - left.x) * 2.0);
-      left.vy = -250;
-      left.grounded = null;
-      right.mode = 'air';
-      right.diveAlpha = 1;
-      right.vx = -Math.max(180, (right.x - (cx + 56)) * 2.0);
-      right.vy = -250;
-      right.grounded = null;
-      spawnSmoke(left.x, left.y - 14, 5, '#e2e8f0');
-      spawnSmoke(right.x, right.y - 14, 5, '#e2e8f0');
-      nextMoveAt = t + 0.65;
+      left.mode = 'chase'; left.vx = Math.max(190, (cx - 75 - left.x) * 2.0); left.vy = -220; left.grounded = null;
+      right.mode = 'chase'; right.vx = -Math.max(190, (right.x - (cx + 75)) * 2.0); right.vy = -220; right.grounded = null;
     }
   }
 
-  function launchToWall(f) {
-    if (f.mode === 'wall_cling') return;
-    f.mode = 'wall_leap';
-    const tx = f.side < 0 ? 12 : W - 12;
-    f.vx = (tx - f.x) * 3.1;
-    f.vy = -230 - Math.random() * 50;
-    f.facing = f.side < 0 ? 1 : -1;
-    f.diveAlpha = 1;
-    f.grounded = null;
-    spawnSmoke(f.x, f.y - 8, 6, '#cbd5e1');
-  }
-
-  // Pause briefly on touch/click/scroll anywhere so fighters politely step aside
-  const bumpActivity = (ev) => {
-    // Don't pause when clicking empty background just to release focus
-    if (ev && ev.type === 'pointerdown') {
-      const target = ev.target;
-      if (target && target.closest && target.closest('button, a, input, select, textarea, label, .order-card, .topbar')) {
-        userActiveUntil = performance.now() + 1800;
-      }
-    } else if (ev && ev.type === 'scroll') {
-      userActiveUntil = performance.now() + 1400;
+  document.addEventListener('pointerdown', (ev) => {
+    const target = ev.target;
+    if (target && target.closest && target.closest('button, a, input, select, textarea, label, .order-card, .topbar')) {
+      userActiveUntil = performance.now() + 1800;
     }
-  };
-  document.addEventListener('pointerdown', bumpActivity, { passive: true });
-  window.addEventListener('scroll', bumpActivity, { passive: true });
+  }, { passive: true });
+  window.addEventListener('scroll', () => { userActiveUntil = performance.now() + 1400; }, { passive: true });
   input.addEventListener('focus', () => setPauseState(true));
   input.addEventListener('blur', () => setTimeout(() => setPauseState(computeShouldPause()), 120));
   input.addEventListener('input', () => setPauseState(computeShouldPause()));
   const clearBtn = $('clear');
   if (clearBtn) clearBtn.addEventListener('click', () => setTimeout(() => setPauseState(computeShouldPause()), 60));
 
-  // --- Tracked UI Platforms + Spring Physics ---
-  const selectors = ['#cancel-filter-btn', '#carrier-filter-btn', '.input-wrap', '#custom-qr-button', '#scan-button'];
+  // --- Full-page interactive UI platforms with spring physics ---
+  const platformSelectors = [
+    '#late-orders-trigger', '#soon-orders-trigger', '#nhap-trigger',
+    '#cancel-filter-btn', '#carrier-filter-btn',
+    '.input-wrap', '#custom-qr-button', '#scan-button',
+    '.scope-btn', '.scope-switch button', '.order-card'
+  ];
   const springs = new Map();
   let platforms = [];
 
   function getSpring(el) {
     let s = springs.get(el);
     if (!s) {
-      s = { x: 0, vx: 0, y: 0, vy: 0, r: 0, vr: 0, flash: 0, dirty: false };
+      s = { x: 0, vx: 0, y: 0, vy: 0, r: 0, vr: 0, dirty: false };
       springs.set(el, s);
     }
     return s;
   }
 
-  function impulseEl(el, ix, iy, torque = 0, flash = 0) {
+  function impulseEl(el, ix, iy, torque = 0) {
     if (!el || paused) return;
     const s = getSpring(el);
     s.vx += ix;
     s.vy += iy;
     s.vr += torque;
-    if (flash > s.flash) s.flash = flash;
     s.dirty = true;
   }
 
   function updatePlatforms() {
     platforms = [];
     if (!isPanelOpen('search-panel')) return;
-    for (const sel of selectors) {
-      const el = document.querySelector(sel);
-      if (!el) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width < 12 || r.height < 12 || r.bottom < 0 || r.top > H) continue;
-      platforms.push({
-        el, sel,
-        x: r.left, y: r.top, w: r.width, h: r.height,
-        cx: r.left + r.width / 2,
-        top: r.top, bottom: r.bottom,
-        isInput: sel === '.input-wrap'
-      });
+    const seen = new Set();
+    for (const sel of platformSelectors) {
+      const els = document.querySelectorAll(sel);
+      for (const el of els) {
+        if (seen.has(el)) continue;
+        seen.add(el);
+        if (el.closest('.hidden')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 18 || r.height < 16 || r.bottom < 0 || r.top > H - 20) continue;
+        platforms.push({
+          el, sel,
+          x: r.left, y: r.top, w: r.width, h: r.height,
+          cx: r.left + r.width / 2, top: r.top, bottom: r.bottom,
+          isInput: sel === '.input-wrap'
+        });
+      }
     }
   }
 
   function stepSprings(dt) {
-    const k = 185, d = 14.5;
+    const k = 210, d = 15;
     for (const [el, s] of springs.entries()) {
       if (!s.dirty) continue;
       s.vx += (-k * s.x - d * s.vx) * dt;
       s.vy += (-k * s.y - d * s.vy) * dt;
       s.vr += (-k * s.r - d * s.vr) * dt;
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
-      s.r += s.vr * dt;
-      s.flash = Math.max(0, s.flash - dt * 2.5);
-      const settled = Math.abs(s.x) < 0.08 && Math.abs(s.vx) < 0.3 &&
-                      Math.abs(s.y) < 0.08 && Math.abs(s.vy) < 0.3 &&
-                      Math.abs(s.r) < 0.04 && Math.abs(s.vr) < 0.2 && s.flash < 0.01;
-      if (settled) {
-        s.x = s.y = s.r = s.vx = s.vy = s.vr = s.flash = 0;
-        s.dirty = false;
+      s.x += s.vx * dt; s.y += s.vy * dt; s.r += s.vr * dt;
+      const done = Math.abs(s.x) < 0.08 && Math.abs(s.y) < 0.08 && Math.abs(s.r) < 0.04 &&
+                   Math.abs(s.vx) < 0.3 && Math.abs(s.vy) < 0.3 && Math.abs(s.vr) < 0.2;
+      if (done) {
+        s.x = s.y = s.r = s.vx = s.vy = s.vr = 0; s.dirty = false;
         el.style.transform = '';
-        el.style.filter = '';
       } else {
-        const cx = Math.max(-6, Math.min(6, s.x));
-        const cy = Math.max(-7, Math.min(9, s.y));
-        const cr = Math.max(-5, Math.min(5, s.r));
+        const cx = Math.max(-5, Math.min(5, s.x));
+        const cy = Math.max(-6, Math.min(8, s.y));
+        const cr = Math.max(-4, Math.min(4, s.r));
         el.style.transform = `translate3d(${cx.toFixed(2)}px, ${cy.toFixed(2)}px, 0) rotate(${cr.toFixed(2)}deg)`;
-        el.style.filter = s.flash > 0.02 ? `brightness(${(1 + s.flash * 0.14).toFixed(2)})` : '';
       }
     }
   }
 
-  // --- Rich VFX Pools ---
-  const smokes = [];
-  const sparks = [];
-  const rings = [];
-  const slashes = [];
+  // --- Interactive 4 Signal Dots (fall with gravity, bounce, then fly back!) ---
+  const dotStates = new Map();
+  function triggerDotFall(dotEl, ix = 0, iy = -120) {
+    if (!dotEl) return;
+    const existing = dotStates.get(dotEl);
+    if (existing && existing.phase !== 'home') return;
+    const r = dotEl.getBoundingClientRect();
+    if (r.width < 4) return;
+    dotStates.set(dotEl, {
+      phase: 'falling', // falling -> returning -> home
+      homeX: r.left + r.width / 2,
+      homeY: r.top + r.height / 2,
+      x: 0, y: 0,
+      vx: ix + (Math.random() - 0.5) * 140,
+      vy: iy - Math.random() * 80,
+      rot: 0, vrot: (Math.random() - 0.5) * 9,
+      timer: 3.4,
+      bounces: 0
+    });
+    spawnSparks(r.left + r.width / 2, r.top + r.height / 2, '#facc15', 7);
+  }
+
+  function stepSignalDots(dt) {
+    const dots = document.querySelectorAll('#printer-status .printer-dot');
+    for (const dotEl of dots) {
+      const ds = dotStates.get(dotEl);
+      if (!ds || ds.phase === 'home') continue;
+      if (ds.phase === 'falling') {
+        ds.vy += 860 * dt;
+        ds.x += ds.vx * dt;
+        ds.y += ds.vy * dt;
+        ds.rot += ds.vrot * dt;
+        const absX = ds.homeX + ds.x;
+        const absY = ds.homeY + ds.y;
+        // Bounce off platforms!
+        if (ds.vy > 0) {
+          for (const p of platforms) {
+            if (absX >= p.x && absX <= p.x + p.w && absY >= p.top - 5 && absY <= p.top + 12) {
+              ds.y = p.top - 5 - ds.homeY;
+              ds.vy = -Math.abs(ds.vy) * 0.52;
+              ds.vx *= 0.8;
+              ds.vrot *= 0.72;
+              ds.bounces++;
+              impulseEl(p.el, ds.vx * 0.06, 26, (absX - p.cx) * 0.03);
+              break;
+            }
+          }
+        }
+        // Soft floor bounce
+        if (absY > H - 24) {
+          ds.y = H - 24 - ds.homeY;
+          ds.vy = -Math.abs(ds.vy) * 0.45;
+          ds.vx *= 0.78;
+        }
+        if (absX < 10 || absX > W - 10) ds.vx *= -0.7;
+        ds.timer -= dt;
+        if (ds.timer <= 0) ds.phase = 'returning';
+      } else if (ds.phase === 'returning') {
+        ds.x += (0 - ds.x) * Math.min(1, dt * 8);
+        ds.y += (0 - ds.y) * Math.min(1, dt * 8);
+        ds.rot += (0 - ds.rot) * Math.min(1, dt * 8);
+        if (Math.hypot(ds.x, ds.y) < 0.8 && Math.abs(ds.rot) < 0.08) {
+          ds.x = ds.y = ds.rot = 0;
+          ds.phase = 'home';
+          dotEl.style.transform = '';
+          continue;
+        }
+      }
+      dotEl.style.transform = `translate3d(${ds.x.toFixed(1)}px, ${ds.y.toFixed(1)}px, 0) rotate(${ds.rot.toFixed(2)}rad)`;
+    }
+  }
+
+  function checkSignalDotHit(x, y, vx, vy) {
+    const dots = document.querySelectorAll('#printer-status .printer-dot');
+    for (const dotEl of dots) {
+      const ds = dotStates.get(dotEl);
+      if (ds && ds.phase !== 'home') continue;
+      const r = dotEl.getBoundingClientRect();
+      if (r.width < 4) continue;
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      if (Math.hypot(x - cx, y - cy) < 18) {
+        triggerDotFall(dotEl, vx * 0.45, Math.min(-90, vy * 0.3));
+      }
+    }
+  }
+
+  // --- VFX Pools ---
+  const particles = [];
   const projectiles = [];
-  const afterimages = [];
+  const shells = [];
+  const slashes = [];
   let hitstop = 0;
   let t = 0;
 
-  function spawnSmoke(x, y, count = 6, color = '#cbd5e1') {
+  function spawnDust(x, y, count = 4) {
     for (let i = 0; i < count; i++) {
-      smokes.push({
-        x: x + (Math.random() - 0.5) * 14,
-        y: y + (Math.random() - 0.5) * 8,
-        vx: (Math.random() - 0.5) * 48,
-        vy: -16 - Math.random() * 44,
-        r: 4 + Math.random() * 5,
-        grow: 12 + Math.random() * 14,
-        life: 0.42 + Math.random() * 0.35,
-        max: 0.75,
-        color
+      particles.push({
+        x: x + (Math.random() - 0.5) * 10, y: y - 2,
+        vx: (Math.random() - 0.5) * 55, vy: -15 - Math.random() * 35,
+        r: 2 + Math.random() * 2.2, life: 0.25 + Math.random() * 0.2, max: 0.45, color: '#cbd5e1', kind: 'dust'
       });
     }
   }
-
-  function spawnSparks(x, y, color = '#fde047', count = 16) {
+  function spawnSparks(x, y, color = '#facc15', count = 10) {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = 85 + Math.random() * 250;
-      sparks.push({
-        x, y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 45,
-        life: 0.2 + Math.random() * 0.28,
-        max: 0.48,
-        color
+      const spd = 70 + Math.random() * 190;
+      particles.push({
+        x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 30,
+        r: 1.5, life: 0.18 + Math.random() * 0.2, max: 0.38, color, kind: 'spark'
       });
     }
   }
 
-  function spawnRing(x, y, color = '#fbbf24', maxR = 36) {
-    rings.push({ x, y, r: 4, maxR, life: 0.34, max: 0.34, color });
-  }
-
-  function spawnSlashArc(x, y, dir, color, startA, endA, r = 28) {
-    slashes.push({ x, y, dir, color, startA, endA, r, life: 0.22, max: 0.22 });
-  }
-
-  // --- Articulated Pseudo-3D Fighter with Cloth Simulation ---
-  function createCloth(x, y, len, segLen) {
-    return Array.from({ length: len }, (_, i) => ({ x: x - i * segLen, y, px: x - i * segLen, py: y, seg: segLen }));
-  }
-
-  function stepCloth(nodes, anchorX, anchorY, windX, windY, gravity, dt) {
-    nodes[0].x = anchorX; nodes[0].y = anchorY;
-    const damp = 0.9;
-    for (let i = 1; i < nodes.length; i++) {
-      const n = nodes[i];
-      const vx = (n.x - n.px) * damp;
-      const vy = (n.y - n.py) * damp;
-      n.px = n.x; n.py = n.y;
-      n.x += vx + windX * dt * dt;
-      n.y += vy + (gravity + windY) * dt * dt;
-    }
-    // Distance constraints (3 iterations for silky cloth)
-    for (let iter = 0; iter < 3; iter++) {
-      nodes[0].x = anchorX; nodes[0].y = anchorY;
-      for (let i = 1; i < nodes.length; i++) {
-        const a = nodes[i - 1], b = nodes[i];
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const dist = Math.hypot(dx, dy) || 0.001;
-        const diff = (dist - b.seg) / dist;
-        if (i === 1) {
-          b.x -= dx * diff;
-          b.y -= dy * diff;
-        } else {
-          a.x += dx * diff * 0.35;
-          a.y += dy * diff * 0.35;
-          b.x -= dx * diff * 0.65;
-          b.y -= dy * diff * 0.65;
-        }
-      }
-    }
-  }
-
-  function lerp(a, b, k) { return a + (b - a) * k; }
-
-  function makeFighter(side, palette) {
-    const startX = side < 0 ? W * 0.36 : W * 0.64;
+  // --- Classic Crisp 2D Stickman Fighters with Smart Range AI ---
+  function makeFighter(side, color, accent) {
     return {
-      side, palette,
-      x: startX, y: 180, vx: 0, vy: 0,
+      side, color, accent,
+      x: side < 0 ? W * 0.32 : W * 0.68,
+      y: 190, vx: 0, vy: 0,
       facing: side < 0 ? 1 : -1,
-      mode: 'idle', // idle, run, crouch, flip, slash, cast, shield, dash, dive_in, wall_leap, wall_cling, air
-      modeTimer: 0,
+      aimAngle: 0,
+      weapon: 'sword', // sword, dagger, bow, gun
+      mode: 'chase',   // chase, attack, dodge, wall_leap, wall_cling
+      attackTimer: 0,
+      cooldown: 0.3 + Math.random() * 0.4,
+      jumpCooldown: 0.2,
       grounded: null,
-      flipAngle: 0,
-      diveAlpha: 1,
-      shieldAlpha: 0,
-      chargeAlpha: 0,
-      pose: { crouch: 0, lean: 0, armAngle: -0.45, offArm: 0.7, stride: 0 },
-      cloak: createCloth(startX, 160, 8, 4.2),
-      scarf: createCloth(startX, 152, 7, 3.8),
-      trail: []
+      crouch: 0,
+      runPhase: Math.random() * 6
     };
   }
 
-  const left = makeFighter(-1, {
-    body: '#14532d', bodyLight: '#22c55e', rim: '#86efac',
-    cloakDark: '#0f3d21', cloakLight: '#16a34a',
-    eye: '#bbf7d0', glow: '#22c55e'
-  });
-  const right = makeFighter(1, {
-    body: '#7c2d12', bodyLight: '#ea580c', rim: '#fdba74',
-    cloakDark: '#5c200b', cloakLight: '#f59e0b',
-    eye: '#fef08a', glow: '#f59e0b'
-  });
+  const left = makeFighter(-1, '#14532d', '#22c55e');
+  const right = makeFighter(1, '#9a3412', '#f59e0b');
 
-  let nextMoveAt = 0.7;
-
-  // --- Rich Choreography (no stiff repeats) ---
-  function triggerNextMove() {
-    if (paused || !platforms.length) return;
-    const iw = platforms.find(p => p.isInput) || platforms[0];
-    const upper = platforms.filter(p => !p.isInput && p.top < iw.top - 10);
-    const moves = ['clash', 'smoke_dash', 'portal_dive', 'slash_wave', 'magic_beam', 'flip_combo', 'high_ground', 'crouch_sweep'];
-    const move = moves[Math.floor(Math.random() * moves.length)];
-
-    if (move === 'clash') {
-      const tx = iw.cx;
-      left.mode = 'run'; left.facing = 1; left.vx = (tx - 20 - left.x) * 2.9;
-      right.mode = 'run'; right.facing = -1; right.vx = (tx + 20 - right.x) * 2.9;
-      setTimeout(() => {
-        if (paused) return;
-        left.mode = 'slash'; left.modeTimer = 0.36;
-        right.mode = 'slash'; right.modeTimer = 0.36;
-        const cx = (left.x + right.x) / 2, cy = Math.min(left.y, right.y) - 20;
-        spawnSparks(cx, cy, '#fde047', 20);
-        spawnSmoke(cx, cy + 12, 6, '#e2e8f0');
-        spawnRing(cx, cy, '#fbbf24', 40);
-        spawnSlashArc(left.x, left.y - 20, 1, left.palette.glow, -1.2, 0.7, 30);
-        spawnSlashArc(right.x, right.y - 20, -1, right.palette.glow, -1.2, 0.7, 30);
-        hitstop = 0.06;
-        impulseEl(iw.el, 0, 58, (cx - iw.cx) * 0.08, 0.5);
-        left.vx = -140; right.vx = 140;
-      }, 280);
-      nextMoveAt = t + 1.15;
-    } else if (move === 'smoke_dash') {
-      const f = Math.random() < 0.5 ? left : right;
-      const foe = f === left ? right : left;
-      const dir = foe.x >= f.x ? 1 : -1;
-      f.facing = dir; f.mode = 'dash'; f.modeTimer = 0.38;
-      f.vx = dir * 420;
-      spawnSmoke(f.x, f.y - 10, 10, '#e2e8f0');
-      setTimeout(() => {
-        if (paused) return;
-        f.facing = -dir; f.mode = 'slash'; f.modeTimer = 0.34;
-        spawnSlashArc(f.x, f.y - 20, -dir, f.palette.glow, -1.4, 0.8, 32);
-        spawnSmoke(f.x, f.y - 12, 7, '#f1f5f9');
-        foe.mode = 'shield'; foe.modeTimer = 0.48; foe.shieldAlpha = 1;
-        spawnSparks((f.x + foe.x) / 2, foe.y - 18, foe.palette.glow, 14);
-      }, 240);
-      nextMoveAt = t + 1.25;
-    } else if (move === 'portal_dive') {
-      // Dive INTO the search box with portal ring, then burst out from the other side!
-      const f = Math.random() < 0.5 ? left : right;
-      const target = f === left ? right : left;
-      const enterX = Math.max(iw.x + 28, Math.min(iw.x + iw.w - 28, f.x));
-      const exitX = Math.max(iw.x + 28, Math.min(iw.x + iw.w - 28, target.x + (target.x > iw.cx ? -44 : 44)));
-      f.mode = 'dive_in'; f.modeTimer = 0.28; f.vy = 200;
-      spawnRing(enterX, iw.top + 6, f.palette.glow, 26);
-      spawnSmoke(enterX, iw.top + 4, 8, '#e2e8f0');
-      impulseEl(iw.el, 0, 42, (enterX - iw.cx) * 0.05, 0.65);
-      setTimeout(() => {
-        if (paused) return;
-        f.x = exitX;
-        f.y = iw.top;
-        f.diveAlpha = 1;
-        f.mode = 'flip'; f.modeTimer = 0.52;
-        f.vy = -310;
-        f.vx = (target.x - exitX) * 1.4;
-        f.grounded = null;
-        spawnRing(exitX, iw.top + 4, f.palette.glow, 32);
-        spawnSmoke(exitX, iw.top + 4, 10, '#f1f5f9');
-        spawnSparks(exitX, iw.top, f.palette.glow, 12);
-        impulseEl(iw.el, 0, -30, (exitX - iw.cx) * -0.06, 0.7);
-      }, 360);
-      nextMoveAt = t + 1.45;
-    } else if (move === 'slash_wave') {
-      const f = Math.random() < 0.5 ? left : right;
-      const foe = f === left ? right : left;
-      const dir = foe.x >= f.x ? 1 : -1;
-      f.facing = dir; f.mode = 'slash'; f.modeTimer = 0.36;
-      spawnSlashArc(f.x, f.y - 20, dir, f.palette.glow, -1.5, 0.9, 34);
-      projectiles.push({
-        kind: 'wave', x: f.x + dir * 20, y: f.y - 20, vx: dir * 350, vy: 0,
-        color: f.palette.glow, owner: f, life: 1.2
-      });
-      spawnSmoke(f.x, f.y - 6, 5, '#e2e8f0');
-      setTimeout(() => {
-        if (paused) return;
-        if (Math.random() < 0.5) {
-          foe.mode = 'flip'; foe.modeTimer = 0.5; foe.vy = -280; foe.grounded = null;
-        } else {
-          foe.mode = 'crouch'; foe.modeTimer = 0.44;
-        }
-      }, 130);
-      nextMoveAt = t + 1.2;
-    } else if (move === 'magic_beam') {
-      const f = Math.random() < 0.5 ? left : right;
-      const foe = f === left ? right : left;
-      const dir = foe.x >= f.x ? 1 : -1;
-      f.facing = dir; f.mode = 'cast'; f.modeTimer = 0.48; f.chargeAlpha = 1;
-      spawnRing(f.x + dir * 16, f.y - 20, f.palette.glow, 22);
-      setTimeout(() => {
-        if (paused) return;
-        projectiles.push({
-          kind: 'orb', x: f.x + dir * 18, y: f.y - 20, vx: dir * 300, vy: -8,
-          color: f.palette.glow, owner: f, life: 1.35
-        });
-        foe.mode = 'shield'; foe.modeTimer = 0.58; foe.shieldAlpha = 1;
-        foe.facing = -dir;
-      }, 240);
-      nextMoveAt = t + 1.5;
-    } else if (move === 'high_ground' && upper.length) {
-      const p1 = upper[0];
-      const p2 = upper[upper.length - 1];
-      left.mode = 'flip'; left.modeTimer = 0.56; left.vx = (p1.cx - left.x) * 2.1; left.vy = -340; left.grounded = null;
-      right.mode = 'flip'; right.modeTimer = 0.56; right.vx = (p2.cx - right.x) * 2.1; right.vy = -325; right.grounded = null;
-      spawnSmoke(left.x, left.y, 6, '#e2e8f0');
-      spawnSmoke(right.x, right.y, 6, '#e2e8f0');
-      nextMoveAt = t + 1.4;
-    } else if (move === 'flip_combo') {
-      const atk = Math.random() < 0.5 ? left : right;
-      const def = atk === left ? right : left;
-      const dir = def.x >= atk.x ? 1 : -1;
-      atk.facing = dir; atk.mode = 'flip'; atk.modeTimer = 0.58;
-      atk.vx = dir * Math.min(260, Math.abs(def.x - atk.x) * 1.9);
-      atk.vy = -315; atk.grounded = null;
-      def.mode = 'shield'; def.modeTimer = 0.62; def.shieldAlpha = 0.95;
-      spawnSmoke(atk.x, atk.y, 6, '#e2e8f0');
-      nextMoveAt = t + 1.25;
-    } else {
-      const atk = Math.random() < 0.5 ? left : right;
-      const def = atk === left ? right : left;
-      const dir = def.x >= atk.x ? 1 : -1;
-      atk.facing = dir; atk.mode = 'crouch'; atk.modeTimer = 0.44; atk.vx = dir * 230;
-      def.mode = 'flip'; def.modeTimer = 0.48; def.vy = -255; def.grounded = null;
-      spawnSmoke(atk.x, atk.y - 4, 8, '#cbd5e1');
-      nextMoveAt = t + 1.05;
-    }
+  // Physics arrow solver: finds launch (vx, vy) to hit moving target along a realistic parabola!
+  function fireArrow(f, foe) {
+    const sx = f.x + f.facing * 8;
+    const sy = f.y - 19;
+    const tx = foe.x + foe.vx * 0.22;
+    const ty = foe.y - 18;
+    const dx = tx - sx;
+    const dy = ty - sy;
+    const g = 560;
+    const flightT = Math.max(0.28, Math.min(0.88, Math.hypot(dx, dy) / 420));
+    const vx = dx / flightT;
+    const vy = (dy - 0.5 * g * flightT * flightT) / flightT;
+    f.aimAngle = Math.atan2(vy, vx);
+    projectiles.push({ kind: 'arrow', x: sx, y: sy, vx, vy, g, owner: f, color: f.color, life: 1.5 });
   }
 
-  function stepFighter(f, dt) {
-    // Smooth pose targets (zero stiffness!)
-    const targetCrouch = f.mode === 'crouch' ? 1 : 0;
-    const targetLean = f.mode === 'run' ? 0.22 : f.mode === 'dash' ? 0.42 : f.mode === 'crouch' ? 0.3 : f.mode === 'wall_cling' ? -0.1 : 0;
-    const targetArm = f.mode === 'slash' ? 0.95 : f.mode === 'cast' ? -0.2 : f.mode === 'shield' ? -0.95 : f.mode === 'wall_cling' ? -1.2 : -0.45 + Math.sin(t * 4.5 + f.side) * 0.12;
-    const kPose = Math.min(1, dt * 16);
-    f.pose.crouch = lerp(f.pose.crouch, targetCrouch, kPose);
-    f.pose.lean = lerp(f.pose.lean, targetLean, kPose);
-    f.pose.armAngle = lerp(f.pose.armAngle, targetArm, kPose);
+  // Direct aimed gunshot toward opponent (upward if above, downward if below!)
+  function fireGun(f, foe) {
+    const sx = f.x + f.facing * 12;
+    const sy = f.y - 19;
+    const tx = foe.x;
+    const ty = foe.y - 17;
+    const ang = Math.atan2(ty - sy, tx - sx) + (Math.random() - 0.5) * 0.06;
+    const spd = 620;
+    f.aimAngle = ang;
+    projectiles.push({
+      kind: 'bullet', x: sx, y: sy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+      g: 0, owner: f, color: '#f59e0b', life: 1.1
+    });
+    // Muzzle flash & ejected shell casing
+    spawnSparks(sx + Math.cos(ang) * 8, sy + Math.sin(ang) * 8, '#fde047', 6);
+    shells.push({
+      x: sx, y: sy, vx: -f.facing * (55 + Math.random() * 45), vy: -110 - Math.random() * 50,
+      rot: 0, vrot: (Math.random() - 0.5) * 16, life: 0.9
+    });
+    f.vx -= Math.cos(ang) * 45;
+  }
 
-    if (f.mode === 'dive_in') {
-      f.diveAlpha = Math.max(0, f.diveAlpha - dt * 4.2);
-      f.y += f.vy * dt;
-      f.vy *= 0.9;
-    } else if (paused) {
-      f.diveAlpha = lerp(f.diveAlpha, 1, dt * 10);
-      const wallX = f.side < 0 ? 12 : W - 12;
+  function stepFighter(f, foe, dt) {
+    if (paused) {
+      const wallX = f.side < 0 ? 11 : W - 11;
       if (f.mode === 'wall_cling') {
-        f.x = wallX;
-        f.vx = 0; f.vy = 0;
-        f.facing = f.side < 0 ? 1 : -1;
+        f.x = wallX; f.vx = 0; f.vy = 0; f.facing = f.side < 0 ? 1 : -1;
       } else {
-        f.vy += 860 * dt;
-        f.x += f.vx * dt;
-        f.y += f.vy * dt;
+        f.vy += 880 * dt; f.x += f.vx * dt; f.y += f.vy * dt;
         if ((f.side < 0 && f.x <= wallX + 5) || (f.side > 0 && f.x >= wallX - 5)) {
-          f.x = wallX;
-          f.vx = 0; f.vy = 0;
-          f.y = Math.max(104, Math.min(H * 0.45, f.y));
+          f.x = wallX; f.vx = 0; f.vy = 0;
+          f.y = Math.max(96, Math.min(H * 0.44, f.y));
           f.mode = 'wall_cling';
-          spawnSmoke(f.x, f.y - 6, 5, '#cbd5e1');
+          spawnDust(f.x, f.y - 6, 4);
         }
       }
+      return;
+    }
+
+    const dx = foe.x - f.x;
+    const dy = (foe.y - 16) - (f.y - 16);
+    const dist = Math.hypot(dx, dy);
+    f.facing = dx >= 0 ? 1 : -1;
+    f.aimAngle = Math.atan2(dy, dx);
+    f.cooldown = Math.max(0, f.cooldown - dt);
+    f.jumpCooldown = Math.max(0, f.jumpCooldown - dt);
+    f.attackTimer = Math.max(0, f.attackTimer - dt);
+
+    // Choose weapon strictly by real distance to opponent!
+    if (dist < 92) {
+      if (f.weapon !== 'sword' && f.weapon !== 'dagger') {
+        f.weapon = Math.random() < 0.55 ? 'sword' : 'dagger';
+      }
     } else {
-      f.diveAlpha = lerp(f.diveAlpha, 1, dt * 12);
-      const prevY = f.y;
-      if (f.modeTimer > 0) {
-        f.modeTimer -= dt;
-        if (f.modeTimer <= 0) f.mode = 'idle';
+      if (f.weapon !== 'bow' && f.weapon !== 'gun') {
+        f.weapon = Math.random() < 0.55 ? 'bow' : 'gun';
       }
-      if (f.mode === 'flip') f.flipAngle += f.facing * dt * 13.5;
-      else f.flipAngle = lerp(f.flipAngle, 0, Math.min(1, dt * 14));
+    }
 
-      f.shieldAlpha = Math.max(0, f.shieldAlpha - dt * 2.0);
-      f.chargeAlpha = Math.max(0, f.chargeAlpha - dt * 2.2);
+    // Smart movement: focus on reaching & fighting opponent!
+    if (dist >= 46) {
+      const targetVx = f.facing * (dist > 150 ? 175 : 135);
+      f.vx += (targetVx - f.vx) * Math.min(1, dt * 8);
+    } else {
+      f.vx *= 0.85;
+    }
 
-      // Smoke trail while dashing!
-      if (f.mode === 'dash' || Math.abs(f.vx) > 260) {
-        if (Math.random() < 0.75) spawnSmoke(f.x - f.facing * 8, f.y - 10, 1, '#e2e8f0');
-        f.trail.push({ x: f.x, y: f.y - 16, life: 0.16, facing: f.facing });
+    // Jump onto higher elements when opponent is above or occasionally to flank / hit signal dots!
+    if (f.grounded && f.jumpCooldown <= 0) {
+      const foeAbove = foe.y < f.y - 34;
+      const randomHop = Math.random() < 0.015;
+      if (foeAbove || randomHop) {
+        const upSpeed = foeAbove ? -Math.min(430, Math.max(290, (f.y - foe.y) * 3.1 + 190)) : -310;
+        f.vy = upSpeed;
+        f.vx += f.facing * 65;
+        f.grounded = null;
+        f.jumpCooldown = 0.85 + Math.random() * 0.5;
+        spawnDust(f.x, f.y, 4);
       }
-      for (let i = f.trail.length - 1; i >= 0; i--) {
-        f.trail[i].life -= dt;
-        if (f.trail[i].life <= 0) f.trail.splice(i, 1);
-      }
+    }
 
-      f.vy += 940 * dt;
-      f.x += f.vx * dt;
-      f.y += f.vy * dt;
-      f.vx *= (f.grounded ? 0.87 : 0.985);
-
-      if (f.x < 18) { f.x = 18; f.vx = Math.abs(f.vx) * 0.55; }
-      if (f.x > W - 18) { f.x = W - 18; f.vx = -Math.abs(f.vx) * 0.55; }
-
-      let landed = null;
-      if (f.vy >= 0) {
-        for (const p of platforms) {
-          if (f.x >= p.x + 4 && f.x <= p.x + p.w - 4 && prevY <= p.top + 8 && f.y >= p.top) {
-            f.y = p.top;
-            if (!f.grounded && f.vy > 110) {
-              const offset = (f.x - p.cx) / Math.max(20, p.w * 0.5);
-              impulseEl(p.el, f.vx * 0.08, Math.min(90, f.vy * 0.22), offset * 26, 0.18);
-              spawnSmoke(f.x, f.y - 2, 5, '#e2e8f0');
-            }
-            f.vy = 0;
-            landed = p;
-            break;
+    // Attack logic
+    if (f.cooldown <= 0) {
+      if (f.weapon === 'sword' || f.weapon === 'dagger') {
+        if (dist < 68) {
+          f.attackTimer = f.weapon === 'dagger' ? 0.16 : 0.24;
+          f.cooldown = f.weapon === 'dagger' ? 0.34 : 0.52;
+          const reach = f.weapon === 'dagger' ? 22 : 34;
+          slashes.push({
+            x: f.x, y: f.y - 18, ang: f.aimAngle, r: reach,
+            color: f.accent, life: 0.16, max: 0.16
+          });
+          if (dist < 58) {
+            spawnSparks((f.x + foe.x) / 2, (f.y + foe.y) / 2 - 18, '#facc15', 10);
+            foe.vx += f.facing * (f.weapon === 'dagger' ? 115 : 165);
+            foe.vy = Math.min(foe.vy, -85);
+            hitstop = 0.032;
           }
         }
-      }
-      f.grounded = landed;
-
-      const iw = platforms.find(p => p.isInput);
-      const floorY = iw ? iw.top : H * 0.36;
-      if (f.y > floorY + 24) {
-        f.y = floorY;
-        f.vy = 0;
-        f.x = Math.max(40, Math.min(W - 40, iw ? iw.cx + f.side * 48 : W * 0.5 + f.side * 48));
+      } else if (f.weapon === 'bow') {
+        f.attackTimer = 0.28;
+        f.cooldown = 0.95 + Math.random() * 0.35;
+        fireArrow(f, foe);
+      } else if (f.weapon === 'gun') {
+        f.attackTimer = 0.14;
+        f.cooldown = 0.65 + Math.random() * 0.3;
+        fireGun(f, foe);
       }
     }
 
-    // Update cloth physics (flowing cloak + headband scarf)
-    const windX = -f.vx * 1.4 - f.facing * 260 + Math.sin(t * 7 + f.side) * 180;
-    const windY = -f.vy * 0.35 + Math.cos(t * 9 + f.side) * 90;
-    const shoulderY = f.y - (22 - f.pose.crouch * 7);
-    stepCloth(f.cloak, f.x - f.facing * 2, shoulderY, windX, windY, 340, dt);
-    stepCloth(f.scarf, f.x - f.facing * 2, shoulderY - 7, windX * 1.35, windY * 0.8, 120, dt);
-  }
-
-  function drawClothRibbon(nodes, widthTop, widthBot, darkColor, lightColor) {
-    if (nodes.length < 2) return;
-    ctx.save();
-    ctx.beginPath();
-    const leftEdge = [], rightEdge = [];
-    for (let i = 0; i < nodes.length; i++) {
-      const k = i / (nodes.length - 1);
-      const w = lerp(widthTop, widthBot, k);
-      const prev = nodes[Math.max(0, i - 1)];
-      const next = nodes[Math.min(nodes.length - 1, i + 1)];
-      const dx = next.x - prev.x, dy = next.y - prev.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len, ny = dx / len;
-      leftEdge.push({ x: nodes[i].x + nx * w, y: nodes[i].y + ny * w });
-      rightEdge.push({ x: nodes[i].x - nx * w, y: nodes[i].y - ny * w });
+    // Occasional tactical crouch when arrow/bullet is incoming
+    let threatLow = false;
+    for (const pr of projectiles) {
+      if (pr.owner !== f && Math.abs(pr.x - f.x) < 95 && Math.abs(pr.y - (f.y - 20)) < 26) {
+        threatLow = true; break;
+      }
     }
-    ctx.moveTo(leftEdge[0].x, leftEdge[0].y);
-    for (let i = 1; i < leftEdge.length; i++) ctx.lineTo(leftEdge[i].x, leftEdge[i].y);
-    for (let i = rightEdge.length - 1; i >= 0; i--) ctx.lineTo(rightEdge[i].x, rightEdge[i].y);
-    ctx.closePath();
-    const grad = ctx.createLinearGradient(nodes[0].x, nodes[0].y, nodes[nodes.length - 1].x, nodes[nodes.length - 1].y);
-    grad.addColorStop(0, darkColor);
-    grad.addColorStop(1, lightColor);
-    ctx.fillStyle = grad;
-    ctx.fill();
-    ctx.restore();
+    f.crouch += ((threatLow ? 1 : 0) - f.crouch) * Math.min(1, dt * 15);
+
+    // Physics integration
+    const prevY = f.y;
+    f.vy += 900 * dt;
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+    f.runPhase += Math.abs(f.vx) * dt * 0.12;
+
+    if (f.x < 16) { f.x = 16; f.vx = Math.abs(f.vx) * 0.6; }
+    if (f.x > W - 16) { f.x = W - 16; f.vx = -Math.abs(f.vx) * 0.6; }
+
+    // Collide with ALL visible page elements!
+    let landed = null;
+    if (f.vy >= 0) {
+      for (const p of platforms) {
+        if (f.x >= p.x + 3 && f.x <= p.x + p.w - 3 && prevY <= p.top + 8 && f.y >= p.top) {
+          f.y = p.top;
+          if (!f.grounded && f.vy > 110) {
+            const off = (f.x - p.cx) / Math.max(20, p.w * 0.5);
+            impulseEl(p.el, f.vx * 0.05, Math.min(68, f.vy * 0.16), off * 18);
+            spawnDust(f.x, f.y, 4);
+          }
+          f.vy = 0;
+          landed = p;
+          break;
+        }
+      }
+    }
+    f.grounded = landed;
+
+    // Check if fighter bumps any of the 4 signal dots!
+    checkSignalDotHit(f.x, f.y - 18, f.vx, f.vy);
+
+    // Safety floor (keep inside visible viewport above bottom)
+    const fallbackFloor = H - 36;
+    if (f.y > fallbackFloor) {
+      f.y = fallbackFloor;
+      f.vy = 0;
+      f.grounded = { el: null, top: fallbackFloor };
+    }
   }
 
-  function drawLimb(x1, y1, x2, y2, wStart, wEnd, color, rim) {
+  // --- Crisp Classic 2D Articulated Stickman Renderer ---
+  function drawStickman(f) {
     ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.strokeStyle = f.color;
+    ctx.fillStyle = f.color;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = (wStart + wEnd) * 0.5;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-    // Subtle 3D rim highlight
-    ctx.strokeStyle = rim;
-    ctx.globalAlpha = 0.35;
-    ctx.lineWidth = 1.0;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1 - 0.8);
-    ctx.lineTo(x2, y2 - 0.8);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawFighter(f) {
-    if (f.diveAlpha < 0.03) return;
-    ctx.save();
-    ctx.globalAlpha = f.diveAlpha;
-
-    // Dash motion-blur silhouettes
-    for (const tr of f.trail) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, tr.life * 2.2) * f.diveAlpha;
-      ctx.fillStyle = f.palette.glow;
-      ctx.beginPath();
-      ctx.ellipse(tr.x, tr.y, 6, 15, tr.facing * 0.28, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Soft grounded shadow
-    if (f.grounded && !paused) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(15,23,42,0.18)';
-      ctx.beginPath();
-      ctx.ellipse(f.x, f.y + 1, 13, 3.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Flowing 3D-shaded cloak & scarf behind character
-    drawClothRibbon(f.cloak, 3.2, 8.8, f.palette.cloakDark, f.palette.cloakLight);
-    drawClothRibbon(f.scarf, 2.0, 0.8, f.palette.bodyLight, f.palette.rim);
-
-    // Character body transform
-    ctx.translate(f.x, f.y - 16);
-    if (Math.abs(f.flipAngle) > 0.04) ctx.rotate(f.flipAngle);
-    else ctx.rotate(f.facing * f.pose.lean);
+    ctx.lineJoin = 'round';
 
     const dir = f.facing;
-    const c = f.pose.crouch;
-    const headY = -12 + c * 7.5;
-    const shY = -5 + c * 6;
-    const hipY = 5 + c * 3.5;
-    const stride = Math.abs(f.vx) > 25 ? Math.sin(t * 20) * 7 : Math.sin(t * 3.5 + f.side) * 1.4;
+    const c = f.crouch;
+    const hipY = -12 + c * 4.5;
+    const shY = -23 + c * 6.5;
+    const headY = -29.5 + c * 7.5;
+    const moving = Math.abs(f.vx) > 20 && f.grounded;
+    const s1 = moving ? Math.sin(f.runPhase) : 0;
+    const s2 = moving ? Math.sin(f.runPhase + Math.PI) : 0;
 
-    // Back leg
-    const bkKneeX = -stride * 0.45 + dir * c * 5;
-    const bkKneeY = 10 + c * 2;
-    const bkFootX = f.mode === 'wall_cling' ? -dir * 4 : -stride - dir * c * 8;
-    const bkFootY = f.mode === 'wall_cling' ? 17 + Math.sin(t * 3 + f.side) * 2 : 16;
-    drawLimb(0, hipY, bkKneeX, bkKneeY, 3.8, 3.2, f.palette.cloakDark, f.palette.rim);
-    drawLimb(bkKneeX, bkKneeY, bkFootX, bkFootY, 3.2, 2.4, f.palette.cloakDark, f.palette.rim);
-
-    // Front leg
-    const frKneeX = stride * 0.6 + dir * c * 7;
-    const frKneeY = 10 + c * 1;
-    const frFootX = f.mode === 'wall_cling' ? dir * 2 : stride + dir * c * 9;
-    const frFootY = f.mode === 'wall_cling' ? 16 + Math.sin(t * 3.4 + f.side) * 1.5 : 16;
-    drawLimb(0, hipY, frKneeX, frKneeY, 4.2, 3.4, f.palette.body, f.palette.rim);
-    drawLimb(frKneeX, frKneeY, frFootX, frFootY, 3.4, 2.6, f.palette.body, f.palette.rim);
-
-    // Torso (tapered 3D gradient)
-    ctx.save();
-    const tGrad = ctx.createLinearGradient(-dir * 4, shY, dir * 4, hipY);
-    tGrad.addColorStop(0, f.palette.bodyLight);
-    tGrad.addColorStop(1, f.palette.body);
-    ctx.fillStyle = tGrad;
-    ctx.beginPath();
-    ctx.moveTo(-4.4, shY);
-    ctx.lineTo(4.4, shY);
-    ctx.lineTo(3.1, hipY + 1);
-    ctx.lineTo(-3.1, hipY + 1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    // Head (3D radial shading + glowing warrior eye slit)
-    const hGrad = ctx.createRadialGradient(-dir * 1.8, headY - 2, 1, 0, headY, 5.4);
-    hGrad.addColorStop(0, f.palette.bodyLight);
-    hGrad.addColorStop(0.65, f.palette.body);
-    hGrad.addColorStop(1, f.palette.cloakDark);
-    ctx.fillStyle = hGrad;
-    ctx.beginPath();
-    ctx.arc(0, headY, 5.2, 0, Math.PI * 2);
-    ctx.fill();
-    // Glowing eye
-    ctx.fillStyle = f.palette.eye;
-    ctx.shadowColor = f.palette.glow;
-    ctx.shadowBlur = 5;
-    ctx.beginPath();
-    ctx.ellipse(dir * 2.4, headY - 0.5, 1.8, 0.95, -dir * 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Off-arm
-    if (f.mode === 'wall_cling') {
-      drawLimb(0, shY + 1, -dir * 9, shY - 6, 3.0, 2.2, f.palette.cloakDark, f.palette.rim);
-    } else {
-      drawLimb(0, shY + 1, -dir * 7, shY + 8, 3.0, 2.2, f.palette.cloakDark, f.palette.rim);
+    // Soft ground shadow
+    if (f.grounded && !paused) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(15,23,42,0.14)';
+      ctx.beginPath();
+      ctx.ellipse(0, 1, 10, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
-    // Sword arm + gleaming katana
-    ctx.save();
-    ctx.translate(0, shY + 1);
-    ctx.rotate(dir * f.pose.armAngle);
-    drawLimb(0, 0, dir * 10, 0, 3.4, 2.6, f.palette.body, f.palette.rim);
-    // Crossguard
-    ctx.strokeStyle = f.palette.bodyLight;
+    // Legs (articulated knee bend!)
     ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(dir * 10, -4);
-    ctx.lineTo(dir * 10, 4);
+    if (f.mode === 'wall_cling') {
+      const dangle = Math.sin(t * 3 + f.side) * 2;
+      ctx.moveTo(0, hipY); ctx.lineTo(-dir * 4, -6); ctx.lineTo(-dir * 3 + dangle, 0);
+      ctx.moveTo(0, hipY); ctx.lineTo(dir * 3, -7); ctx.lineTo(dir * 1 + dangle * 0.5, -1);
+    } else if (!f.grounded) {
+      ctx.moveTo(0, hipY); ctx.lineTo(dir * 5, hipY + 5); ctx.lineTo(dir * 2, -2);
+      ctx.moveTo(0, hipY); ctx.lineTo(-dir * 5, hipY + 6); ctx.lineTo(-dir * 7, -1);
+    } else {
+      ctx.moveTo(0, hipY); ctx.lineTo(s1 * 6 + dir * c * 4, -6); ctx.lineTo(s1 * 8 + dir * c * 7, 0);
+      ctx.moveTo(0, hipY); ctx.lineTo(s2 * 6 - dir * c * 3, -6); ctx.lineTo(s2 * 8 - dir * c * 6, 0);
+    }
     ctx.stroke();
-    // Metallic glowing blade
-    const bGrad = ctx.createLinearGradient(dir * 10, 0, dir * 34, -4);
-    bGrad.addColorStop(0, '#475569');
-    bGrad.addColorStop(0.55, '#e2e8f0');
-    bGrad.addColorStop(1, f.palette.glow);
-    ctx.strokeStyle = bGrad;
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = 'round';
+
+    // Torso (leans slightly toward motion/aim)
+    const lean = f.mode === 'wall_cling' ? -dir * 2 : dir * (moving ? 2.5 : 0.8);
     ctx.beginPath();
-    ctx.moveTo(dir * 10, 0);
-    ctx.quadraticCurveTo(dir * 22, -2, dir * 34, -4.5);
+    ctx.moveTo(0, hipY);
+    ctx.lineTo(lean, shY);
     ctx.stroke();
-    ctx.restore();
 
-    // Energy shield dome
-    if (f.shieldAlpha > 0.04) {
-      ctx.save();
-      ctx.globalAlpha = f.shieldAlpha * f.diveAlpha;
-      const sGrad = ctx.createRadialGradient(0, -1, 4, 0, -1, 22);
-      sGrad.addColorStop(0, 'rgba(255,255,255,0.05)');
-      sGrad.addColorStop(0.75, f.palette.glow);
-      sGrad.addColorStop(1, '#fff');
-      ctx.fillStyle = sGrad;
-      ctx.globalAlpha = f.shieldAlpha * 0.28 * f.diveAlpha;
-      ctx.beginPath();
-      ctx.arc(0, -1, 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = f.shieldAlpha * 0.9 * f.diveAlpha;
-      ctx.strokeStyle = f.palette.rim;
+    // Crisp 2D circle head + small headband dot
+    ctx.beginPath();
+    ctx.arc(lean, headY, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    // Accent headband tie
+    ctx.strokeStyle = f.accent;
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.moveTo(lean - dir * 4.2, headY - 1);
+    ctx.quadraticCurveTo(lean - dir * 9, headY - 1 + Math.sin(t * 9 + f.side) * 2.5, lean - dir * 13, headY + 1 + Math.cos(t * 8 + f.side) * 2.5);
+    ctx.stroke();
+
+    // Off-arm
+    ctx.strokeStyle = f.color;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(lean, shY + 1);
+    if (f.mode === 'wall_cling') ctx.lineTo(-dir * 9, headY - 2);
+    else if (f.weapon === 'bow') ctx.lineTo(lean + Math.cos(f.aimAngle) * 7, shY + 1 + Math.sin(f.aimAngle) * 7);
+    else ctx.lineTo(lean - dir * 7, shY + 8);
+    ctx.stroke();
+
+    // Weapon arm aimed directly at opponent!
+    ctx.save();
+    ctx.translate(lean, shY + 1);
+    const swing = f.attackTimer > 0 && (f.weapon === 'sword' || f.weapon === 'dagger')
+      ? dir * (0.9 - (f.attackTimer / 0.24) * 1.8)
+      : 0;
+    ctx.rotate(f.aimAngle + swing);
+    // Arm
+    ctx.strokeStyle = f.color;
+    ctx.lineWidth = 2.3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(10, 0);
+    ctx.stroke();
+
+    if (f.weapon === 'sword') {
+      ctx.strokeStyle = f.accent;
       ctx.lineWidth = 2.2;
-      ctx.stroke();
-      ctx.restore();
+      ctx.beginPath(); ctx.moveTo(10, -4); ctx.lineTo(10, 4); ctx.stroke();
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(31, 0); ctx.stroke();
+    } else if (f.weapon === 'dagger') {
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(21, 0); ctx.stroke();
+    } else if (f.weapon === 'bow') {
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2.1;
+      ctx.beginPath(); ctx.arc(7, 0, 10, -1.1, 1.1); ctx.stroke();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(11.5, -8.8); ctx.lineTo(f.attackTimer > 0 ? 4 : 9, 0); ctx.lineTo(11.5, 8.8); ctx.stroke();
+    } else if (f.weapon === 'gun') {
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(9, -2.6, 12, 3.8);
+      ctx.fillRect(9, 1, 3.5, 4.5);
     }
-
-    // Charge aura
-    if (f.chargeAlpha > 0.04) {
-      ctx.save();
-      ctx.shadowColor = f.palette.glow;
-      ctx.shadowBlur = 14;
-      ctx.fillStyle = f.palette.glow;
-      ctx.globalAlpha = f.chargeAlpha * 0.85 * f.diveAlpha;
-      ctx.beginPath();
-      ctx.arc(dir * 16, shY + 1, 7 + Math.sin(t * 34) * 2.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fff';
-      ctx.beginPath();
-      ctx.arc(dir * 16, shY + 1, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+    ctx.restore();
     ctx.restore();
   }
 
@@ -2584,25 +2418,93 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     let dt = Math.min(0.033, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
 
-    // Continuously evaluate smart pause (prevents twitching when switching tabs/panels)
     setPauseState(computeShouldPause());
 
-    if (hitstop > 0) {
-      hitstop -= dt;
-      dt *= 0.14;
-    }
+    if (hitstop > 0) { hitstop -= dt; dt *= 0.14; }
     t += dt;
 
     updatePlatforms();
-    if (!paused && platforms.length && t >= nextMoveAt) triggerNextMove();
-
-    stepFighter(left, dt);
-    stepFighter(right, dt);
+    stepFighter(left, right, dt);
+    stepFighter(right, left, dt);
     stepSprings(dt);
+    stepSignalDots(dt);
 
     ctx.clearRect(0, 0, W, H);
 
-    // Volumetric slash arcs
+    // Projectiles (parabolic arrows & aimed bullets)
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const pr = projectiles[i];
+      pr.life -= dt;
+      if (pr.g) pr.vy += pr.g * dt;
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+
+      // Check signal dots!
+      checkSignalDotHit(pr.x, pr.y, pr.vx, pr.vy);
+
+      // Check platform wobble on projectile pass/hit
+      for (const p of platforms) {
+        if (pr.x >= p.x && pr.x <= p.x + p.w && pr.y >= p.top && pr.y <= p.bottom) {
+          if (pr.kind === 'bullet' && pr.life < 1.05 && Math.random() < 0.12) {
+            impulseEl(p.el, pr.vx * 0.015, 6, 0);
+          }
+        }
+      }
+
+      const foe = pr.owner === left ? right : left;
+      const hitFoe = Math.hypot(pr.x - foe.x, pr.y - (foe.y - 18)) < 17;
+      if (hitFoe || pr.life <= 0 || pr.x < -30 || pr.x > W + 30 || pr.y < -30 || pr.y > H + 30) {
+        if (hitFoe) {
+          spawnSparks(pr.x, pr.y, pr.kind === 'bullet' ? '#fde047' : pr.owner.accent, 12);
+          foe.vx += Math.sign(pr.vx) * (pr.kind === 'bullet' ? 140 : 110);
+          foe.vy = Math.min(foe.vy, -65);
+          hitstop = 0.028;
+        }
+        projectiles.splice(i, 1);
+        continue;
+      }
+
+      ctx.save();
+      const ang = Math.atan2(pr.vy, pr.vx);
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(ang);
+      if (pr.kind === 'arrow') {
+        ctx.strokeStyle = pr.color;
+        ctx.lineWidth = 1.9;
+        ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(8, 0); ctx.stroke();
+        ctx.fillStyle = '#475569';
+        ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(4, -2.8); ctx.lineTo(4, 2.8); ctx.closePath(); ctx.fill();
+        // Fletching
+        ctx.strokeStyle = pr.owner.accent;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(-16, -3); ctx.moveTo(-12, 0); ctx.lineTo(-16, 3); ctx.stroke();
+      } else {
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(4, 0); ctx.stroke();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(4, 0); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Gun shell casings
+    for (let i = shells.length - 1; i >= 0; i--) {
+      const sh = shells[i];
+      sh.life -= dt;
+      if (sh.life <= 0) { shells.splice(i, 1); continue; }
+      sh.vy += 620 * dt; sh.x += sh.vx * dt; sh.y += sh.vy * dt; sh.rot += sh.vrot * dt;
+      ctx.save();
+      ctx.translate(sh.x, sh.y); ctx.rotate(sh.rot);
+      ctx.globalAlpha = Math.max(0, sh.life);
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(-2, -1, 4, 2);
+      ctx.restore();
+    }
+
+    // Melee slashes
     for (let i = slashes.length - 1; i >= 0; i--) {
       const sl = slashes[i];
       sl.life -= dt;
@@ -2610,143 +2512,42 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
       const p = sl.life / sl.max;
       ctx.save();
       ctx.translate(sl.x, sl.y);
-      ctx.scale(sl.dir, 1);
+      ctx.rotate(sl.ang);
       ctx.globalAlpha = p;
       ctx.strokeStyle = sl.color;
-      ctx.lineWidth = 6 * p + 1;
-      ctx.lineCap = 'round';
-      ctx.shadowColor = sl.color;
-      ctx.shadowBlur = 10;
-      ctx.beginPath();
-      ctx.arc(0, 0, sl.r, sl.startA, sl.endA);
-      ctx.stroke();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 2 * p;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Smoke puffs
-    for (let i = smokes.length - 1; i >= 0; i--) {
-      const sm = smokes[i];
-      sm.life -= dt;
-      if (sm.life <= 0) { smokes.splice(i, 1); continue; }
-      sm.x += sm.vx * dt;
-      sm.y += sm.vy * dt;
-      sm.r += sm.grow * dt;
-      sm.vx *= 0.94;
-      const a = Math.max(0, sm.life / sm.max);
-      ctx.save();
-      ctx.globalAlpha = a * 0.55;
-      ctx.fillStyle = sm.color;
-      ctx.beginPath();
-      ctx.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Projectiles (slash waves & energy orbs)
-    for (let i = projectiles.length - 1; i >= 0; i--) {
-      const pr = projectiles[i];
-      pr.life -= dt;
-      pr.x += pr.vx * dt;
-      pr.y += pr.vy * dt;
-      if (Math.random() < 0.7) spawnSmoke(pr.x, pr.y, 1, pr.color);
-      const foe = pr.owner === left ? right : left;
-      const hitFoe = Math.hypot(pr.x - foe.x, pr.y - (foe.y - 18)) < 22;
-      for (const p of platforms) {
-        if (pr.x >= p.x && pr.x <= p.x + p.w && pr.y >= p.top - 10 && pr.y <= p.bottom + 6) {
-          impulseEl(p.el, pr.vx * 0.03, 7, 0, 0.2);
-        }
-      }
-      if (hitFoe || pr.life <= 0 || pr.x < -30 || pr.x > W + 30) {
-        if (hitFoe) {
-          spawnSparks(pr.x, pr.y, pr.color, 18);
-          spawnSmoke(pr.x, pr.y, 8, '#f1f5f9');
-          spawnRing(pr.x, pr.y, pr.color, 38);
-          foe.vx += Math.sign(pr.vx) * 150;
-          hitstop = 0.05;
-        }
-        projectiles.splice(i, 1);
-        continue;
-      }
-      ctx.save();
-      ctx.shadowColor = pr.color;
-      ctx.shadowBlur = 12;
-      if (pr.kind === 'wave') {
-        ctx.translate(pr.x, pr.y);
-        ctx.scale(Math.sign(pr.vx), 1);
-        ctx.strokeStyle = pr.color;
-        ctx.lineWidth = 4.2;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(-6, 0, 15, -Math.PI * 0.45, Math.PI * 0.45);
-        ctx.stroke();
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = pr.color;
-        ctx.beginPath();
-        ctx.arc(pr.x, pr.y, 8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#fff';
-        ctx.beginPath();
-        ctx.arc(pr.x, pr.y, 3.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    // Fighters
-    drawFighter(left);
-    drawFighter(right);
-
-    // Shockwave rings
-    for (let i = rings.length - 1; i >= 0; i--) {
-      const rg = rings[i];
-      rg.life -= dt;
-      if (rg.life <= 0) { rings.splice(i, 1); continue; }
-      const p = 1 - rg.life / rg.max;
-      ctx.save();
-      ctx.globalAlpha = 1 - p;
-      ctx.strokeStyle = rg.color;
-      ctx.lineWidth = 2.6 * (1 - p) + 0.6;
-      ctx.beginPath();
-      ctx.arc(rg.x, rg.y, rg.maxR * p, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Sparks
-    for (let i = sparks.length - 1; i >= 0; i--) {
-      const sp = sparks[i];
-      sp.life -= dt;
-      if (sp.life <= 0) { sparks.splice(i, 1); continue; }
-      const ox = sp.x, oy = sp.y;
-      sp.x += sp.vx * dt;
-      sp.y += sp.vy * dt;
-      sp.vy += 450 * dt;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, sp.life / sp.max);
-      ctx.strokeStyle = sp.color;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 3.6 * p;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(ox, oy);
-      ctx.lineTo(sp.x, sp.y);
+      ctx.arc(0, 0, sl.r, -0.7, 0.7);
       ctx.stroke();
+      ctx.restore();
+    }
+
+    drawStickman(left);
+    drawStickman(right);
+
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) { particles.splice(i, 1); continue; }
+      pt.x += pt.vx * dt; pt.y += pt.vy * dt;
+      if (pt.kind === 'spark') pt.vy += 420 * dt;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, pt.life / pt.max);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
   }
 
   setTimeout(() => {
     updatePlatforms();
-    const iw = platforms.find(p => p.isInput);
+    const iw = platforms.find(p => p.isInput) || platforms[0];
     const cx = iw ? iw.cx : W * 0.5;
     const ty = iw ? iw.top : H * 0.35;
-    left.x = cx - 54; left.y = ty;
-    right.x = cx + 54; right.y = ty;
+    left.x = cx - 72; left.y = ty;
+    right.x = cx + 72; right.y = ty;
     setPauseState(computeShouldPause());
     requestAnimationFrame(loop);
   }, 120);
