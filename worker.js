@@ -3274,9 +3274,12 @@ export class NhapHangStore {
           tk
         ).toArray()[0];
         if (!row) {
+          const oCode = String(it.orderCode || '');
+          const mDate = oCode.match(/^(\d{2})(\d{2})(\d{2})/);
+          const isOld = mDate ? (nowMs - Date.UTC(2000 + Number(mDate[1]), Number(mDate[2]) - 1, Number(mDate[3])) > 3 * 86400 * 1000) : false;
           this.sql.exec(
             'INSERT OR IGNORE INTO carrier_scan (tracking_code, order_id, order_code, carrier, source, status, attempts, lease_until, updated_at) VALUES (?, ?, ?, NULL, NULL, ?, 0, NULL, ?)',
-            tk, String(it.orderId || ''), String(it.orderCode || ''), 'pending', nowMs
+            tk, String(it.orderId || ''), oCode, isOld ? 'unknown' : 'pending', nowMs
           );
           results[tk] = { carrier: null, source: null, status: 'pending' };
         } else {
@@ -3290,8 +3293,14 @@ export class NhapHangStore {
       const limit = Math.max(1, Math.min(10, Number(url.searchParams.get('limit') || 1)));
       const nowMs = Date.now();
       const leaseMs = 60 * 1000;
+      // v24: auto-expire stale scan jobs older than 3 days so old orders never spam Sapo
+      const staleCutoff = nowMs - 3 * 86400 * 1000;
+      this.sql.exec(
+        "UPDATE carrier_scan SET status = 'unknown', updated_at = ? WHERE status IN ('pending','leased') AND updated_at < ?",
+        nowMs, staleCutoff
+      );
       const rows = this.sql.exec(
-        "SELECT tracking_code, order_id, order_code, attempts FROM carrier_scan WHERE (status = 'pending' OR (status = 'leased' AND (lease_until IS NULL OR lease_until < ?))) AND attempts < 5 ORDER BY updated_at ASC LIMIT ?",
+        "SELECT tracking_code, order_id, order_code, attempts FROM carrier_scan WHERE (status = 'pending' OR (status = 'leased' AND (lease_until IS NULL OR lease_until < ?))) AND attempts < 5 ORDER BY updated_at DESC LIMIT ?",
         nowMs, limit
       ).toArray();
       for (const r of rows) {
