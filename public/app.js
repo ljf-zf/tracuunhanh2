@@ -1832,7 +1832,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   setTimeout(dismiss, 3400);
 };
 
-// === v29: Natural Hit-Run-Shoot-Chase AI, Squat-Jump Animation, Nearest-Edge Cling & Persistent Fallen Dots ===
+// === v30: v29 + Auto Climb-Back-Up (Zigzag/Arc/Straight) + Search-Box Dive ===
 (function initStickmanArenaV29() {
   const canvas = $('duel-canvas');
   const input = $('last4');
@@ -2131,7 +2131,13 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
       grounded: null,
       crouch: 0,
       runPhase: Math.random() * 6,
-      clingTarget: null
+      clingTarget: null,
+      lowTime: 0,
+      climbCooldown: 1.5 + Math.random() * 1.5,
+      diveAlpha: 1,
+      zigzagBounces: 0,
+      zigzagDir: side < 0 ? -1 : 1,
+      portalCooldown: 4 + Math.random() * 4
     };
   }
 
@@ -2184,6 +2190,105 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
           spawnDust(f.x, f.y - 4, 4);
         }
       }
+      return;
+    }
+
+    f.diveAlpha = Math.min(1, f.diveAlpha + dt * 6);
+    f.climbCooldown = Math.max(0, f.climbCooldown - dt);
+    f.portalCooldown = Math.max(0, f.portalCooldown - dt);
+
+    // Track if fighter has been stuck low below the search bar
+    const iwRef = platforms.find(p => p.isInput);
+    const highThresholdY = iwRef ? iwRef.top + 38 : H * 0.42;
+    if (f.y > highThresholdY) f.lowTime += dt;
+    else f.lowTime = Math.max(0, f.lowTime - dt * 2);
+
+    // Handle active zigzag wall-bounce climb!
+    if (f.mode === 'zigzag_climb') {
+      f.vy += 860 * dt;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      if ((f.x <= 18 && f.vx < 0) || (f.x >= W - 18 && f.vx > 0)) {
+        f.x = f.x <= 18 ? 18 : W - 18;
+        f.zigzagBounces--;
+        f.vx = -Math.sign(f.vx) * (250 + Math.random() * 40);
+        f.vy = -420 - Math.random() * 60;
+        f.facing = Math.sign(f.vx);
+        spawnDust(f.x, f.y - 8, 6);
+        spawnSparks(f.x, f.y - 8, f.accent, 5);
+        if (f.zigzagBounces <= 0 || f.y <= highThresholdY - 25) {
+          f.mode = 'chase';
+          f.lowTime = 0;
+        }
+      }
+      if (f.y <= highThresholdY - 35) {
+        f.mode = 'chase';
+        f.lowTime = 0;
+      }
+      return;
+    }
+
+    // Handle diving into search box & bursting out the other side!
+    if (f.mode === 'portal_dive') {
+      f.modeTimer -= dt;
+      f.diveAlpha = Math.max(0, f.diveAlpha - dt * 5.2);
+      f.y += f.vy * dt;
+      f.vy *= 0.88;
+      if (f.modeTimer <= 0 && iwRef) {
+        const exitX = f.x < iwRef.cx
+          ? Math.max(iwRef.x + 28, Math.min(iwRef.x + iwRef.w - 28, iwRef.x + iwRef.w - 36 - Math.random() * 40))
+          : Math.max(iwRef.x + 28, Math.min(iwRef.x + iwRef.w - 28, iwRef.x + 36 + Math.random() * 40));
+        f.x = exitX;
+        f.y = iwRef.top;
+        f.vy = -310;
+        f.vx = (foe.x - exitX) * 1.1;
+        f.diveAlpha = 1;
+        f.mode = 'chase';
+        f.grounded = null;
+        spawnDust(exitX, iwRef.top + 4, 8);
+        spawnSparks(exitX, iwRef.top + 2, f.accent, 9);
+        impulseEl(iwRef.el, 0, -32, (exitX - iwRef.cx) * -0.05);
+      }
+      return;
+    }
+
+    // Auto-climb back up from the bottom using 3 random styles: zigzag, arc, or straight!
+    if (f.grounded && f.lowTime > 1.35 && f.climbCooldown <= 0 && iwRef) {
+      f.climbCooldown = 2.4 + Math.random() * 1.8;
+      const style = ['zigzag', 'arc', 'straight'][Math.floor(Math.random() * 3)];
+      if (style === 'zigzag') {
+        f.mode = 'zigzag_climb';
+        f.zigzagBounces = 2 + Math.floor(Math.random() * 2);
+        const dir = f.x < W * 0.5 ? -1 : 1;
+        f.vx = dir * 280;
+        f.vy = -410;
+        f.facing = dir;
+        f.grounded = null;
+        spawnDust(f.x, f.y, 6);
+        return;
+      } else if (style === 'arc') {
+        const up = -Math.min(620, Math.max(410, (f.y - iwRef.top) * 2.1 + 250));
+        const toX = (iwRef.cx + (Math.random() - 0.5) * iwRef.w * 0.5 - f.x) * 1.1;
+        startSquatJump(f, Math.max(-280, Math.min(280, toX)), up);
+        f.lowTime = 0;
+      } else {
+        const up = -Math.min(640, Math.max(430, (f.y - iwRef.top) * 2.2 + 270));
+        startSquatJump(f, (Math.random() - 0.5) * 45, up);
+        f.lowTime = 0;
+      }
+    }
+
+    // Randomly dive inside the search box for fun!
+    if (f.grounded && iwRef && f.portalCooldown <= 0 && Math.abs(f.y - iwRef.top) < 12 &&
+        f.x > iwRef.x + 22 && f.x < iwRef.x + iwRef.w - 22 && Math.random() < 0.012) {
+      f.portalCooldown = 6 + Math.random() * 5;
+      f.mode = 'portal_dive';
+      f.modeTimer = 0.42;
+      f.vy = 180;
+      f.vx = 0;
+      spawnDust(f.x, iwRef.top + 4, 6);
+      spawnSparks(f.x, iwRef.top + 4, f.accent, 7);
+      impulseEl(iwRef.el, 0, 36, (f.x - iwRef.cx) * 0.04);
       return;
     }
 
@@ -2370,7 +2475,9 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   }
 
   function drawStickman(f) {
+    if (f.diveAlpha < 0.04) return;
     ctx.save();
+    ctx.globalAlpha = f.diveAlpha;
     ctx.translate(f.x, f.y);
     ctx.strokeStyle = f.color;
     ctx.fillStyle = f.color;
