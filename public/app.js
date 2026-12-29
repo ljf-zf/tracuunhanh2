@@ -1832,8 +1832,8 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   setTimeout(dismiss, 3400);
 };
 
-// === v33: Smoke-Vanish (3s Idle Fire Respawn), Guaranteed Exact-Height Climb (Zigzag/Arc/Straight/Rocket) & Complete 2D Stickman Arena ===
-(function initStickmanArenaV31Final() {
+// === v30: v29 + Auto Climb-Back-Up (Zigzag/Arc/Straight) + Search-Box Dive ===
+(function initStickmanArenaV29() {
   const canvas = $('duel-canvas');
   const input = $('last4');
   if (!canvas || !input) return;
@@ -1855,16 +1855,15 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   resize();
   window.addEventListener('resize', resize);
 
-  const GRAVITY = 900;
-  const IDLE_RESPAWN_MS = 3000;
-
-  // --- Smoke-Vanish on Interaction, Fire+Smoke Respawn after 3s Idle ---
-  let hiddenByUser = false;
-  let lastInteractionAt = 0;
+  // --- Smart Pause: cling to NEAREST screen edge (left, right, or top) + recall fallen signal dots ---
+  let paused = false;
+  let userActiveUntil = 0;
 
   function recallAllSignalDots() {
     for (const [, ds] of dotStates.entries()) {
-      if (ds.phase === 'falling' || ds.phase === 'rest') ds.phase = 'returning';
+      if (ds.phase === 'falling' || ds.phase === 'rest') {
+        ds.phase = 'returning';
+      }
     }
   }
 
@@ -1875,117 +1874,70 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     return cs.display !== 'none' && cs.visibility !== 'hidden' && el.offsetHeight > 4;
   }
 
-  function hasBlockingUI() {
+  function computeShouldPause() {
     if (document.activeElement === input) return true;
     if (String(input.value || '').trim().length > 0) return true;
     if (!isPanelOpen('search-panel')) return true;
     const blocking = ['nhap-panel', 'late-panel', 'soon-panel', 'cancel-panel', 'carrier-panel', 'custom-qr-panel', 'scanner-panel'];
     for (const id of blocking) if (isPanelOpen(id)) return true;
+    if (performance.now() < userActiveUntil) return true;
     return false;
   }
 
-  function spawnSmokeBurst(x, y, count = 14, color = '#cbd5e1') {
-    for (let i = 0; i < count; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 25 + Math.random() * 95;
-      smokes.push({
-        x: x + (Math.random() - 0.5) * 14,
-        y: y - 14 + (Math.random() - 0.5) * 18,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 35,
-        r: 5 + Math.random() * 7,
-        grow: 16 + Math.random() * 14,
-        life: 0.45 + Math.random() * 0.35,
-        max: 0.8,
-        color
-      });
+  function pickNearestEdgeTarget(f) {
+    const dLeft = f.x;
+    const dRight = W - f.x;
+    const dTop = f.y - 24;
+    if (dTop < Math.min(dLeft, dRight) && dTop < 140) {
+      return { edge: 'top', x: Math.max(24, Math.min(W - 24, f.x)), y: 30 };
+    }
+    if (dLeft <= dRight) {
+      return { edge: 'left', x: 11, y: Math.max(70, Math.min(H * 0.65, f.y)) };
+    }
+    return { edge: 'right', x: W - 11, y: Math.max(70, Math.min(H * 0.65, f.y)) };
+  }
+
+  function setPauseState(next) {
+    if (next && !paused) {
+      paused = true;
+      recallAllSignalDots();
+      for (const f of [left, right]) {
+        const tgt = pickNearestEdgeTarget(f);
+        f.clingTarget = tgt;
+        f.mode = 'wall_leap';
+        f.vx = (tgt.x - f.x) * 3.4;
+        f.vy = (tgt.y - f.y) * 3.4 - 90;
+        f.grounded = null;
+        spawnDust(f.x, f.y - 4, 4);
+      }
+    } else if (!next && paused) {
+      paused = false;
+      updatePlatforms();
+      const iw = platforms.find(p => p.isInput) || platforms[0];
+      const cx = iw ? iw.cx : W * 0.5;
+      left.mode = 'chase'; left.modeTimer = 0; left.vx = (cx - 80 - left.x) * 1.8; left.vy = -180; left.grounded = null;
+      right.mode = 'chase'; right.modeTimer = 0; right.vx = (cx + 80 - right.x) * 1.8; right.vy = -180; right.grounded = null;
     }
   }
 
-  function spawnFireBurst(x, y, accent = '#f97316', count = 16) {
-    for (let i = 0; i < count; i++) {
-      const ang = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.9;
-      const spd = 55 + Math.random() * 160;
-      const c = i % 3 === 0 ? '#fef08a' : (i % 3 === 1 ? '#fb923c' : accent);
-      particles.push({
-        x: x + (Math.random() - 0.5) * 14,
-        y: y - 8 + (Math.random() - 0.5) * 16,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 20,
-        r: 2.5 + Math.random() * 3.5,
-        life: 0.32 + Math.random() * 0.3,
-        max: 0.62,
-        color: c,
-        kind: 'fire'
-      });
-    }
-    spawnSmokeBurst(x, y, 10, '#e2e8f0');
-  }
-
-  function vanishFighters() {
-    if (hiddenByUser) return;
-    hiddenByUser = true;
+  document.addEventListener('pointerdown', (ev) => {
     recallAllSignalDots();
-    // Puff of smoke right where each fighter stood!
-    spawnSmokeBurst(left.x, left.y, 16, '#cbd5e1');
-    spawnSmokeBurst(right.x, right.y, 16, '#cbd5e1');
-    projectiles.length = 0;
-    slashes.length = 0;
-    shells.length = 0;
-  }
-
-  function pickRandomArenaPlatform(excludeEl = null) {
-    updatePlatforms();
-    // 90% focus on search card / input / buttons / tabs; rarely touch topbar
-    const mainPool = platforms.filter(p => p.el !== excludeEl && p.top > 115 && !p.el?.classList?.contains('order-card'));
-    if (mainPool.length) return mainPool[Math.floor(Math.random() * mainPool.length)];
-    const fallback = platforms.filter(p => p.el !== excludeEl);
-    if (fallback.length) return fallback[Math.floor(Math.random() * fallback.length)];
-    return { x: W * 0.25, w: W * 0.5, cx: W * 0.5, top: H * 0.36, el: null };
-  }
-  function pickRandomTopPlatform() { return pickRandomArenaPlatform(null); }
-
-  function respawnFighters() {
-    if (!hiddenByUser) return;
-    hiddenByUser = false;
-    updatePlatforms();
-    const p1 = pickRandomTopPlatform();
-    const p2 = pickRandomTopPlatform();
-    left.x = Math.max(26, Math.min(W - 26, p1.cx + (Math.random() - 0.5) * Math.min(60, p1.w * 0.5)));
-    left.y = p1.top;
-    left.vx = 0; left.vy = 0; left.mode = 'chase'; left.modeTimer = 0; left.lowTime = 0;
-    left.diveAlpha = 1; left.grounded = p1.el ? p1 : null;
-    left.comboLeft = 2 + Math.floor(Math.random() * 2);
-
-    right.x = Math.max(26, Math.min(W - 26, p2.cx + (Math.random() - 0.5) * Math.min(60, p2.w * 0.5)));
-    right.y = p2.top;
-    if (Math.hypot(left.x - right.x, left.y - right.y) < 55) {
-      right.x = Math.min(W - 28, Math.max(28, left.x + (left.x < W / 2 ? 95 : -95)));
+    const target = ev.target;
+    if (target && target.closest && target.closest('button, a, input, select, textarea, label, .order-card, .topbar')) {
+      userActiveUntil = performance.now() + 1800;
     }
-    right.vx = 0; right.vy = 0; right.mode = 'chase'; right.modeTimer = 0; right.lowTime = 0;
-    right.diveAlpha = 1; right.grounded = p2.el ? p2 : null;
-    right.comboLeft = 2 + Math.floor(Math.random() * 2);
-
-    // Dramatic fire + smoke spawn!
-    spawnFireBurst(left.x, left.y, left.accent, 18);
-    spawnFireBurst(right.x, right.y, right.accent, 18);
-    if (p1.el) impulseEl(p1.el, 0, 36, 0);
-    if (p2.el) impulseEl(p2.el, 0, 36, 0);
-  }
-
-  function onUserInteract() {
-    lastInteractionAt = performance.now();
+  }, { passive: true });
+  window.addEventListener('scroll', () => {
     recallAllSignalDots();
-    vanishFighters();
-  }
+    userActiveUntil = performance.now() + 1400;
+  }, { passive: true });
+  input.addEventListener('focus', () => { recallAllSignalDots(); setPauseState(true); });
+  input.addEventListener('blur', () => setTimeout(() => setPauseState(computeShouldPause()), 120));
+  input.addEventListener('input', () => { recallAllSignalDots(); setPauseState(computeShouldPause()); });
+  const clearBtn = $('clear');
+  if (clearBtn) clearBtn.addEventListener('click', () => setTimeout(() => setPauseState(computeShouldPause()), 60));
 
-  document.addEventListener('pointerdown', onUserInteract, { passive: true });
-  window.addEventListener('scroll', onUserInteract, { passive: true });
-  window.addEventListener('keydown', onUserInteract, { passive: true });
-  input.addEventListener('focus', onUserInteract);
-  input.addEventListener('input', onUserInteract);
-
-  // --- Tracked UI Platforms with Spring Physics ---
+  // --- Full-page interactive UI platforms with spring physics ---
   const platformSelectors = [
     '#late-orders-trigger', '#soon-orders-trigger', '#nhap-trigger',
     '#cancel-filter-btn', '#carrier-filter-btn',
@@ -2005,7 +1957,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   }
 
   function impulseEl(el, ix, iy, torque = 0) {
-    if (!el || hiddenByUser) return;
+    if (!el || paused) return;
     const s = getSpring(el);
     s.vx += ix; s.vy += iy; s.vr += torque; s.dirty = true;
   }
@@ -2048,7 +2000,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     }
   }
 
-  // --- 4 Signal Dots: stay fallen until user interacts with screen ---
+  // --- 4 Signal Dots: stay fallen until user interacts with the screen! ---
   const dotStates = new Map();
   function triggerDotFall(dotEl, ix = 0, iy = -120) {
     if (!dotEl) return;
@@ -2074,32 +2026,44 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
       if (!ds || ds.phase === 'home') continue;
       if (ds.phase === 'falling') {
         ds.vy += 880 * dt;
-        ds.x += ds.vx * dt; ds.y += ds.vy * dt; ds.rot += ds.vrot * dt;
-        const absX = ds.homeX + ds.x, absY = ds.homeY + ds.y;
+        ds.x += ds.vx * dt;
+        ds.y += ds.vy * dt;
+        ds.rot += ds.vrot * dt;
+        const absX = ds.homeX + ds.x;
+        const absY = ds.homeY + ds.y;
         if (ds.vy > 0) {
           for (const p of platforms) {
             if (absX >= p.x && absX <= p.x + p.w && absY >= p.top - 5 && absY <= p.top + 12) {
               ds.y = p.top - 5 - ds.homeY;
               ds.vy = -Math.abs(ds.vy) * 0.48;
-              ds.vx *= 0.78; ds.vrot *= 0.7;
+              ds.vx *= 0.78;
+              ds.vrot *= 0.7;
               impulseEl(p.el, ds.vx * 0.05, 22, (absX - p.cx) * 0.025);
-              if (Math.abs(ds.vy) < 42 && Math.abs(ds.vx) < 28) { ds.vy = ds.vx = ds.vrot = 0; ds.phase = 'rest'; }
+              if (Math.abs(ds.vy) < 42 && Math.abs(ds.vx) < 28) {
+                ds.vy = 0; ds.vx = 0; ds.vrot = 0; ds.phase = 'rest';
+              }
               break;
             }
           }
         }
         if (absY > H - 22) {
           ds.y = H - 22 - ds.homeY;
-          ds.vy = -Math.abs(ds.vy) * 0.42; ds.vx *= 0.74;
-          if (Math.abs(ds.vy) < 42 && Math.abs(ds.vx) < 28) { ds.vy = ds.vx = ds.vrot = 0; ds.phase = 'rest'; }
+          ds.vy = -Math.abs(ds.vy) * 0.42;
+          ds.vx *= 0.74;
+          if (Math.abs(ds.vy) < 42 && Math.abs(ds.vx) < 28) {
+            ds.vy = 0; ds.vx = 0; ds.vrot = 0; ds.phase = 'rest';
+          }
         }
         if (absX < 10 || absX > W - 10) ds.vx *= -0.7;
       } else if (ds.phase === 'returning') {
-        ds.x += (0 - ds.x) * Math.min(1, dt * 10);
-        ds.y += (0 - ds.y) * Math.min(1, dt * 10);
-        ds.rot += (0 - ds.rot) * Math.min(1, dt * 10);
+        ds.x += (0 - ds.x) * Math.min(1, dt * 9);
+        ds.y += (0 - ds.y) * Math.min(1, dt * 9);
+        ds.rot += (0 - ds.rot) * Math.min(1, dt * 9);
         if (Math.hypot(ds.x, ds.y) < 0.8 && Math.abs(ds.rot) < 0.08) {
-          ds.x = ds.y = ds.rot = 0; ds.phase = 'home'; dotEl.style.transform = ''; continue;
+          ds.x = ds.y = ds.rot = 0;
+          ds.phase = 'home';
+          dotEl.style.transform = '';
+          continue;
         }
       }
       dotEl.style.transform = `translate3d(${ds.x.toFixed(1)}px, ${ds.y.toFixed(1)}px, 0) rotate(${ds.rot.toFixed(2)}rad)`;
@@ -2107,7 +2071,6 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   }
 
   function checkSignalDotHit(x, y, vx, vy) {
-    if (hiddenByUser) return;
     for (const dotEl of document.querySelectorAll('#printer-status .printer-dot')) {
       const ds = dotStates.get(dotEl);
       if (ds && ds.phase !== 'home') continue;
@@ -2121,7 +2084,6 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
 
   // --- VFX Pools ---
   const particles = [];
-  const smokes = [];
   const projectiles = [];
   const shells = [];
   const slashes = [];
@@ -2148,13 +2110,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     }
   }
 
-  // --- Exact Kinematic Jump Velocity Calculator (Guaranteed to reach ANY height!) ---
-  function jumpSpeedForHeight(deltaY, mult = 1.12) {
-    const h = Math.max(20, deltaY);
-    return -Math.sqrt(2 * GRAVITY * h) * mult;
-  }
-
-  // --- Fighters ---
+  // --- Hit-Run-Shoot-Chase AI with Squat-Jump Anticipation ---
   function makeFighter(side, color, accent) {
     return {
       side, color, accent,
@@ -2163,25 +2119,25 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
       facing: side < 0 ? 1 : -1,
       aimAngle: 0,
       weapon: side < 0 ? 'sword' : 'bow',
-      mode: 'chase', // chase, flee, stand_shoot, squat_jump, zigzag_climb, rocket_climb, portal_dive
+      mode: 'chase',    // chase, flee, stand_shoot, squat_jump, wall_leap, wall_cling
       modeTimer: 0,
-      comboLeft: 2 + Math.floor(Math.random() * 2),
+      comboLeft: 2 + Math.floor(Math.random() * 2), // 2 or 3 melee hits before fleeing!
       shotsLeft: 0,
       attackTimer: 0,
       cooldown: 0.25 + Math.random() * 0.35,
       jumpCooldown: 0.25,
-      pendingJump: null,
+      pendingJump: null, // { vx, vy }
       landSquash: 0,
       grounded: null,
       crouch: 0,
       runPhase: Math.random() * 6,
+      clingTarget: null,
       lowTime: 0,
-      climbCooldown: 1.0,
+      climbCooldown: 1.5 + Math.random() * 1.5,
       diveAlpha: 1,
       zigzagBounces: 0,
-      targetPlat: null,
-      portalCooldown: 4 + Math.random() * 4,
-      anchorX: 0, anchorY: 0, spotTimer: 0
+      zigzagDir: side < 0 ? -1 : 1,
+      portalCooldown: 4 + Math.random() * 4
     };
   }
 
@@ -2191,37 +2147,9 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   function startSquatJump(f, vx, vy) {
     if (f.mode === 'squat_jump') return;
     f.mode = 'squat_jump';
-    f.modeTimer = 0.1;
+    f.modeTimer = 0.11; // crisp knee-bend anticipation before launching!
     f.pendingJump = { vx, vy };
     f.vx *= 0.35;
-  }
-
-  function launchClimbToUpper(f) {
-    const iwRef = platforms.find(p => p.isInput);
-    const target = iwRef || pickRandomArenaPlatform(f.grounded?.el);
-    const dy = Math.max(50, f.y - target.top);
-    const style = Math.random() < 0.85 ? 'zigzag' : 'arc';
-    f.climbCooldown = 3.0 + Math.random() * 1.4;
-    f.lowTime = 0;
-    f.grounded = null;
-
-    if (style === 'zigzag') {
-      f.mode = 'zigzag_climb';
-      f.targetPlat = target;
-      f.zigzagBounces = Math.max(2, Math.min(5, Math.ceil(dy / 115)));
-      const dir = f.x < W * 0.5 ? -1 : 1;
-      f.vx = dir * 320;
-      // Controlled per-hop height so it cleanly zips left->right->left->right without shooting over the top!
-      f.vy = Math.max(-460, jumpSpeedForHeight(Math.min(135, dy * 0.42), 1.04));
-      f.facing = dir;
-      spawnDust(f.x, f.y, 6);
-    } else {
-      const clampedDy = Math.min(260, dy);
-      const vy = Math.max(-620, jumpSpeedForHeight(clampedDy, 1.02));
-      const airT = Math.max(0.38, Math.abs(vy) / GRAVITY * 1.5);
-      const vx = Math.max(-320, Math.min(320, (target.cx - f.x) / airT));
-      startSquatJump(f, vx, vy);
-    }
   }
 
   function fireArrow(f, foe) {
@@ -2239,86 +2167,84 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   function fireGun(f, foe) {
     const sx = f.x + f.facing * 12, sy = f.y - 19;
     const ang = Math.atan2((foe.y - 17) - sy, foe.x - sx) + (Math.random() - 0.5) * 0.06;
-    const spd = 640;
+    const spd = 630;
     f.aimAngle = ang;
     projectiles.push({ kind: 'bullet', x: sx, y: sy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, g: 0, owner: f, color: '#f59e0b', life: 1.1 });
     spawnSparks(sx + Math.cos(ang) * 8, sy + Math.sin(ang) * 8, '#fde047', 6);
     shells.push({ x: sx, y: sy, vx: -f.facing * (55 + Math.random() * 45), vy: -115 - Math.random() * 45, rot: 0, vrot: (Math.random() - 0.5) * 16, life: 0.9 });
-    f.vx -= Math.cos(ang) * 40;
+    f.vx -= Math.cos(ang) * 42;
   }
 
   function stepFighter(f, foe, dt) {
+    if (paused) {
+      const tgt = f.clingTarget || pickNearestEdgeTarget(f);
+      if (f.mode === 'wall_cling') {
+        f.x = tgt.x; f.y = tgt.y; f.vx = 0; f.vy = 0;
+        f.facing = tgt.edge === 'right' ? -1 : 1;
+      } else {
+        f.x += (tgt.x - f.x) * Math.min(1, dt * 10);
+        f.y += (tgt.y - f.y) * Math.min(1, dt * 10);
+        if (Math.hypot(tgt.x - f.x, tgt.y - f.y) < 6) {
+          f.x = tgt.x; f.y = tgt.y; f.vx = 0; f.vy = 0;
+          f.mode = 'wall_cling';
+          spawnDust(f.x, f.y - 4, 4);
+        }
+      }
+      return;
+    }
+
     f.diveAlpha = Math.min(1, f.diveAlpha + dt * 6);
     f.climbCooldown = Math.max(0, f.climbCooldown - dt);
     f.portalCooldown = Math.max(0, f.portalCooldown - dt);
 
+    // Track if fighter has been stuck low below the search bar
     const iwRef = platforms.find(p => p.isInput);
     const highThresholdY = iwRef ? iwRef.top + 38 : H * 0.42;
     if (f.y > highThresholdY) f.lowTime += dt;
-    else f.lowTime = Math.max(0, f.lowTime - dt * 2.5);
+    else f.lowTime = Math.max(0, f.lowTime - dt * 2);
 
-    // Rocket boost straight up to target platform with fire & smoke!
-    if (f.mode === 'rocket_climb') {
-      const tgt = f.targetPlat || pickRandomTopPlatform();
-      const tx = tgt.cx, ty = tgt.top;
-      f.x += (tx - f.x) * Math.min(1, dt * 8);
-      f.y += (ty - f.y) * Math.min(1, dt * 8);
-      f.vy = -220;
-      f.modeTimer -= dt;
-      if (Math.random() < 0.85) {
-        particles.push({ x: f.x + (Math.random() - 0.5) * 8, y: f.y - 2, vx: (Math.random() - 0.5) * 30, vy: 80 + Math.random() * 60, r: 3 + Math.random() * 2.5, life: 0.25, max: 0.25, color: Math.random() < 0.5 ? '#fde047' : '#fb923c', kind: 'fire' });
-      }
-      if (Math.hypot(tx - f.x, ty - f.y) < 16 || f.modeTimer <= 0) {
-        f.x = tx; f.y = ty; f.vx = 0; f.vy = 0;
-        f.mode = 'chase'; f.lowTime = 0;
-        f.grounded = tgt.el ? tgt : null;
-        if (tgt.el) impulseEl(tgt.el, 0, 38, 0);
-        spawnDust(f.x, f.y, 6);
-      }
-      return;
-    }
-
-    // Zigzag wall-bounce climb (left -> right -> left -> right cleanly onto search bar!)
+    // Handle active zigzag wall-bounce climb!
     if (f.mode === 'zigzag_climb') {
-      f.vy += GRAVITY * dt;
+      f.vy += 860 * dt;
       f.x += f.vx * dt;
       f.y += f.vy * dt;
-      const tgtY = (f.targetPlat && f.targetPlat.top) || (iwRef ? iwRef.top : H * 0.32);
       if ((f.x <= 18 && f.vx < 0) || (f.x >= W - 18 && f.vx > 0)) {
         f.x = f.x <= 18 ? 18 : W - 18;
         f.zigzagBounces--;
-        const remDy = Math.max(30, f.y - tgtY);
-        const dirNext = f.x <= 18 ? 1 : -1;
-        f.vx = dirNext * 310;
-        // Each wall-kick hops at most ~130px vertically — crisp Z-shape, never blasts off top!
-        f.vy = Math.max(-470, jumpSpeedForHeight(Math.min(130, remDy * 0.85), 1.04));
-        f.facing = dirNext;
+        f.vx = -Math.sign(f.vx) * (250 + Math.random() * 40);
+        f.vy = -420 - Math.random() * 60;
+        f.facing = Math.sign(f.vx);
         spawnDust(f.x, f.y - 8, 6);
         spawnSparks(f.x, f.y - 8, f.accent, 5);
-        if (f.zigzagBounces <= 0 || f.y <= tgtY + 24) {
-          f.mode = 'chase'; f.lowTime = 0;
-          f.vx = dirNext * 190;
-          f.vy = Math.max(f.vy, -130);
+        if (f.zigzagBounces <= 0 || f.y <= highThresholdY - 25) {
+          f.mode = 'chase';
+          f.lowTime = 0;
         }
       }
-      if (f.y <= tgtY - 12 && f.vy < 0) {
-        f.mode = 'chase'; f.lowTime = 0;
-        f.vy = Math.max(f.vy, -90);
+      if (f.y <= highThresholdY - 35) {
+        f.mode = 'chase';
+        f.lowTime = 0;
       }
       return;
     }
 
-    // Search-box portal dive!
+    // Handle diving into search box & bursting out the other side!
     if (f.mode === 'portal_dive') {
       f.modeTimer -= dt;
       f.diveAlpha = Math.max(0, f.diveAlpha - dt * 5.2);
-      f.y += f.vy * dt; f.vy *= 0.88;
+      f.y += f.vy * dt;
+      f.vy *= 0.88;
       if (f.modeTimer <= 0 && iwRef) {
         const exitX = f.x < iwRef.cx
           ? Math.max(iwRef.x + 28, Math.min(iwRef.x + iwRef.w - 28, iwRef.x + iwRef.w - 36 - Math.random() * 40))
           : Math.max(iwRef.x + 28, Math.min(iwRef.x + iwRef.w - 28, iwRef.x + 36 + Math.random() * 40));
-        f.x = exitX; f.y = iwRef.top; f.vy = -310; f.vx = (foe.x - exitX) * 1.1;
-        f.diveAlpha = 1; f.mode = 'chase'; f.grounded = null;
+        f.x = exitX;
+        f.y = iwRef.top;
+        f.vy = -310;
+        f.vx = (foe.x - exitX) * 1.1;
+        f.diveAlpha = 1;
+        f.mode = 'chase';
+        f.grounded = null;
         spawnDust(exitX, iwRef.top + 4, 8);
         spawnSparks(exitX, iwRef.top + 2, f.accent, 9);
         impulseEl(iwRef.el, 0, -32, (exitX - iwRef.cx) * -0.05);
@@ -2326,41 +2252,40 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
       return;
     }
 
-    // Guaranteed climb-back-up if stuck below search bar!
-    // Never camp on one spot for > 2s! Relocate smoothly across the screen
-    if (Math.hypot(f.x - f.anchorX, f.y - f.anchorY) < 32) {
-      f.spotTimer += dt;
-    } else {
-      f.anchorX = f.x; f.anchorY = f.y; f.spotTimer = 0;
-    }
-    if (f.grounded && f.spotTimer > 2.0 && f.jumpCooldown <= 0) {
-      f.spotTimer = 0;
-      const nextP = pickRandomArenaPlatform(f.grounded?.el);
-      const dxMove = nextP.cx - f.x;
-      const dyMove = f.y - nextP.top;
-      if (dyMove > 110) {
-        launchClimbToUpper(f);
-        if (f.mode === 'zigzag_climb') return;
+    // Auto-climb back up from the bottom using 3 random styles: zigzag, arc, or straight!
+    if (f.grounded && f.lowTime > 1.35 && f.climbCooldown <= 0 && iwRef) {
+      f.climbCooldown = 2.4 + Math.random() * 1.8;
+      const style = ['zigzag', 'arc', 'straight'][Math.floor(Math.random() * 3)];
+      if (style === 'zigzag') {
+        f.mode = 'zigzag_climb';
+        f.zigzagBounces = 2 + Math.floor(Math.random() * 2);
+        const dir = f.x < W * 0.5 ? -1 : 1;
+        f.vx = dir * 280;
+        f.vy = -410;
+        f.facing = dir;
+        f.grounded = null;
+        spawnDust(f.x, f.y, 6);
+        return;
+      } else if (style === 'arc') {
+        const up = -Math.min(620, Math.max(410, (f.y - iwRef.top) * 2.1 + 250));
+        const toX = (iwRef.cx + (Math.random() - 0.5) * iwRef.w * 0.5 - f.x) * 1.1;
+        startSquatJump(f, Math.max(-280, Math.min(280, toX)), up);
+        f.lowTime = 0;
       } else {
-        const dirM = dxMove >= 0 ? 1 : -1;
-        // Horizontal burst/slide across the screen instead of sky-jumping!
-        f.vx = dirM * (220 + Math.random() * 90);
-        f.facing = dirM;
-        spawnDust(f.x, f.y, 5);
+        const up = -Math.min(640, Math.max(430, (f.y - iwRef.top) * 2.2 + 270));
+        startSquatJump(f, (Math.random() - 0.5) * 45, up);
+        f.lowTime = 0;
       }
     }
 
-    // Only climb from bottom after 1.8s (calm, v30 rhythm — never non-stop hopping!)
-    if (f.grounded && f.lowTime > 1.8 && f.climbCooldown <= 0) {
-      launchClimbToUpper(f);
-      if (f.mode === 'zigzag_climb') return;
-    }
-
-    // Fun search-box dive
+    // Randomly dive inside the search box for fun!
     if (f.grounded && iwRef && f.portalCooldown <= 0 && Math.abs(f.y - iwRef.top) < 12 &&
-        f.x > iwRef.x + 22 && f.x < iwRef.x + iwRef.w - 22 && Math.random() < 0.022) {
+        f.x > iwRef.x + 22 && f.x < iwRef.x + iwRef.w - 22 && Math.random() < 0.012) {
       f.portalCooldown = 6 + Math.random() * 5;
-      f.mode = 'portal_dive'; f.modeTimer = 0.4; f.vy = 180; f.vx = 0;
+      f.mode = 'portal_dive';
+      f.modeTimer = 0.42;
+      f.vy = 180;
+      f.vx = 0;
       spawnDust(f.x, iwRef.top + 4, 6);
       spawnSparks(f.x, iwRef.top + 4, f.accent, 7);
       impulseEl(iwRef.el, 0, 36, (f.x - iwRef.cx) * 0.04);
@@ -2377,13 +2302,16 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     f.attackTimer = Math.max(0, f.attackTimer - dt);
     f.landSquash = Math.max(0, f.landSquash - dt * 5.2);
 
+    // Handle squat-jump launch!
     if (f.mode === 'squat_jump') {
       f.modeTimer -= dt;
       f.crouch = Math.min(1, f.crouch + dt * 12);
       if (f.modeTimer <= 0 && f.pendingJump) {
-        f.vx = f.pendingJump.vx; f.vy = f.pendingJump.vy;
-        f.pendingJump = null; f.grounded = null;
-        f.mode = 'chase';
+        f.vx = f.pendingJump.vx;
+        f.vy = f.pendingJump.vy;
+        f.pendingJump = null;
+        f.grounded = null;
+        f.mode = f.modeTimer <= -1 ? 'flee' : (foe.mode === 'flee' ? 'chase' : 'chase');
         f.jumpCooldown = 0.75 + Math.random() * 0.45;
         spawnDust(f.x, f.y, 5);
       }
@@ -2392,50 +2320,76 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
         f.modeTimer -= dt;
         if (f.modeTimer <= 0) {
           if (f.mode === 'flee') {
-            f.mode = 'stand_shoot'; f.shotsLeft = 1 + Math.floor(Math.random() * 2); f.modeTimer = 1.2;
+            f.mode = 'stand_shoot';
+            f.shotsLeft = 1 + Math.floor(Math.random() * 2);
+            f.modeTimer = 1.2;
+          } else if (f.mode === 'stand_shoot') {
+            f.mode = 'chase';
+            f.comboLeft = 2 + Math.floor(Math.random() * 2);
           } else {
-            f.mode = 'chase'; f.comboLeft = 2 + Math.floor(Math.random() * 2);
+            f.mode = 'chase';
           }
         }
       }
 
+      // Movement by AI mode
       if (f.mode === 'flee') {
         const fleeDir = dx >= 0 ? -1 : 1;
         f.vx += (fleeDir * 225 - f.vx) * Math.min(1, dt * 8);
-        if (f.grounded && f.jumpCooldown <= 0 && Math.random() < 0.035) {
-          startSquatJump(f, fleeDir * 210, -370 - Math.random() * 80);
+        if (f.grounded && f.jumpCooldown <= 0 && Math.random() < 0.08) {
+          startSquatJump(f, fleeDir * 210, -355 - Math.random() * 75);
         }
+        // Bounce off walls back toward arena
         if ((f.x < 34 && fleeDir < 0) || (f.x > W - 34 && fleeDir > 0)) {
-          f.mode = 'stand_shoot'; f.shotsLeft = 1 + Math.floor(Math.random() * 2); f.modeTimer = 1.3;
+          f.mode = 'stand_shoot';
+          f.shotsLeft = 1 + Math.floor(Math.random() * 2);
+          f.modeTimer = 1.3;
         }
       } else if (f.mode === 'stand_shoot') {
         f.vx *= 0.84;
-        if (f.weapon !== 'bow' && f.weapon !== 'gun') f.weapon = Math.random() < 0.55 ? 'bow' : 'gun';
+        if (f.weapon !== 'bow' && f.weapon !== 'gun') {
+          f.weapon = Math.random() < 0.55 ? 'bow' : 'gun';
+        }
         if (f.cooldown <= 0 && f.shotsLeft > 0) {
           f.shotsLeft--;
-          if (f.weapon === 'bow') { f.attackTimer = 0.28; f.cooldown = 0.58; fireArrow(f, foe); }
-          else { f.attackTimer = 0.14; f.cooldown = 0.36; fireGun(f, foe); }
-          if (f.shotsLeft <= 0) { f.mode = 'chase'; f.comboLeft = 2 + Math.floor(Math.random() * 2); }
+          if (f.weapon === 'bow') {
+            f.attackTimer = 0.28; f.cooldown = 0.58; fireArrow(f, foe);
+          } else {
+            f.attackTimer = 0.14; f.cooldown = 0.36; fireGun(f, foe);
+          }
+          if (f.shotsLeft <= 0) {
+            f.mode = 'chase';
+            f.comboLeft = 2 + Math.floor(Math.random() * 2);
+          }
         }
       } else {
+        // CHASE mode: choose weapon by distance
         if (dist < 92) {
-          if (f.weapon !== 'sword' && f.weapon !== 'dagger') f.weapon = Math.random() < 0.55 ? 'sword' : 'dagger';
+          if (f.weapon !== 'sword' && f.weapon !== 'dagger') {
+            f.weapon = Math.random() < 0.55 ? 'sword' : 'dagger';
+          }
         } else {
-          if (f.weapon !== 'bow' && f.weapon !== 'gun') f.weapon = Math.random() < 0.55 ? 'bow' : 'gun';
+          if (f.weapon !== 'bow' && f.weapon !== 'gun') {
+            f.weapon = Math.random() < 0.55 ? 'bow' : 'gun';
+          }
         }
+
         if (dist >= 46) {
           const spd = dist > 160 ? 185 : 145;
           f.vx += ((dx >= 0 ? 1 : -1) * spd - f.vx) * Math.min(1, dt * 7.5);
         } else {
           f.vx *= 0.82;
         }
+
         if (f.grounded && f.jumpCooldown <= 0) {
           const foeAbove = foe.y < f.y - 36;
-          if ((foeAbove && f.y - foe.y > 72 && Math.random() < 0.08) || Math.random() < 0.0025) {
-            const up = foeAbove ? Math.max(-470, jumpSpeedForHeight(Math.min(140, f.y - foe.y + 15), 1.03)) : -290;
+          if (foeAbove || Math.random() < 0.012) {
+            const up = foeAbove ? -Math.min(440, Math.max(300, (f.y - foe.y) * 3.1 + 190)) : -330;
             startSquatJump(f, (dx >= 0 ? 1 : -1) * (120 + Math.random() * 70), up);
           }
         }
+
+        // Melee / ranged attacks
         if (f.cooldown <= 0) {
           if ((f.weapon === 'sword' || f.weapon === 'dagger') && dist < 70) {
             f.attackTimer = f.weapon === 'dagger' ? 0.15 : 0.24;
@@ -2443,29 +2397,38 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
             slashes.push({ x: f.x, y: f.y - 18, ang: f.aimAngle, r: f.weapon === 'dagger' ? 22 : 34, color: f.accent, life: 0.16, max: 0.16 });
             if (dist < 60) {
               spawnSparks((f.x + foe.x) / 2, (f.y + foe.y) / 2 - 18, '#facc15', 10);
-              foe.vx += (dx >= 0 ? 1 : -1) * (f.weapon === 'dagger' ? 190 : 265);
-              foe.vy = Math.min(foe.vy, -35);
-              spawnDust(foe.x, foe.y, 5);
+              foe.vx += (dx >= 0 ? 1 : -1) * (f.weapon === 'dagger' ? 110 : 155);
+              foe.vy = Math.min(foe.vy, -80);
               hitstop = 0.03;
             }
             f.comboLeft--;
+            // After 2-3 hits: randomly FLEE, and make the opponent STOP & SHOOT before chasing!
             if (f.comboLeft <= 0) {
-              f.mode = 'flee'; f.modeTimer = 0.9 + Math.random() * 0.7;
+              f.mode = 'flee';
+              f.modeTimer = 0.9 + Math.random() * 0.7;
               f.comboLeft = 2 + Math.floor(Math.random() * 2);
-              if (f.grounded) startSquatJump(f, (dx >= 0 ? -1 : 1) * 230, -300 - Math.random() * 80);
+              if (f.grounded) startSquatJump(f, (dx >= 0 ? -1 : 1) * 230, -290 - Math.random() * 80);
+              // Opponent stands & shoots 1-3 times instead of blindly chasing right away!
               if (foe.mode === 'chase') {
-                foe.mode = 'stand_shoot'; foe.shotsLeft = 1 + Math.floor(Math.random() * 3);
-                foe.modeTimer = 1.45; foe.weapon = Math.random() < 0.55 ? 'bow' : 'gun'; foe.cooldown = 0.28;
+                foe.mode = 'stand_shoot';
+                foe.shotsLeft = 1 + Math.floor(Math.random() * 3);
+                foe.modeTimer = 1.45;
+                foe.weapon = Math.random() < 0.55 ? 'bow' : 'gun';
+                foe.cooldown = 0.28;
               }
             }
           } else if (dist >= 92 && (f.weapon === 'bow' || f.weapon === 'gun')) {
-            if (f.weapon === 'bow') { f.attackTimer = 0.28; f.cooldown = 0.95 + Math.random() * 0.4; fireArrow(f, foe); }
-            else { f.attackTimer = 0.14; f.cooldown = 0.65 + Math.random() * 0.35; fireGun(f, foe); }
+            if (f.weapon === 'bow') {
+              f.attackTimer = 0.28; f.cooldown = 0.95 + Math.random() * 0.4; fireArrow(f, foe);
+            } else {
+              f.attackTimer = 0.14; f.cooldown = 0.65 + Math.random() * 0.35; fireGun(f, foe);
+            }
           }
         }
       }
     }
 
+    // Crouch smoothly on incoming projectile or landing squash
     let threat = false;
     for (const pr of projectiles) {
       if (pr.owner !== f && Math.abs(pr.x - f.x) < 95 && Math.abs(pr.y - (f.y - 20)) < 25) { threat = true; break; }
@@ -2473,14 +2436,15 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     const targetCrouch = f.mode === 'squat_jump' ? 1 : (threat ? 0.9 : f.landSquash * 0.65);
     f.crouch += (targetCrouch - f.crouch) * Math.min(1, dt * 15);
 
+    // Physics integration
     const prevY = f.y;
-    f.vy += GRAVITY * dt;
-    f.x += f.vx * dt; f.y += f.vy * dt;
+    f.vy += 900 * dt;
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
     f.runPhase += Math.abs(f.vx) * dt * 0.12;
+
     if (f.x < 16) { f.x = 16; f.vx = Math.abs(f.vx) * 0.6; }
     if (f.x > W - 16) { f.x = W - 16; f.vx = -Math.abs(f.vx) * 0.6; }
-    // Soft ceiling so battles focus around Tìm kiếm / ĐVVC / Yêu cầu hủy / Tabs instead of camping on Đơn trễ
-    if (f.y < 108 && f.vy < 0) { f.vy = Math.abs(f.vy) * 0.25; }
 
     let landed = null;
     if (f.vy >= 0) {
@@ -2492,41 +2456,64 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
             impulseEl(p.el, f.vx * 0.05, Math.min(68, f.vy * 0.16), ((f.x - p.cx) / Math.max(20, p.w * 0.5)) * 18);
             spawnDust(f.x, f.y, 4);
           }
-          f.vy = 0; landed = p; break;
+          f.vy = 0;
+          landed = p;
+          break;
         }
       }
     }
     f.grounded = landed;
+
     checkSignalDotHit(f.x, f.y - 18, f.vx, f.vy);
 
     const fallbackFloor = H - 36;
     if (f.y > fallbackFloor) {
       if (!f.grounded && f.vy > 110) f.landSquash = Math.min(1, f.vy / 380);
-      f.y = fallbackFloor; f.vy = 0; f.grounded = { el: null, top: fallbackFloor };
+      f.y = fallbackFloor; f.vy = 0;
+      f.grounded = { el: null, top: fallbackFloor };
     }
   }
 
   function drawStickman(f) {
-    if (hiddenByUser || f.diveAlpha < 0.04) return;
+    if (f.diveAlpha < 0.04) return;
     ctx.save();
     ctx.globalAlpha = f.diveAlpha;
     ctx.translate(f.x, f.y);
-    ctx.strokeStyle = f.color; ctx.fillStyle = f.color;
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = f.color;
+    ctx.fillStyle = f.color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
-    const dir = f.facing, c = f.crouch;
-    const hipY = -12 + c * 4.8, shY = -23 + c * 7.2, headY = -29.5 + c * 8.2;
+    const dir = f.facing;
+    const c = f.crouch;
+    const edgeTop = f.mode === 'wall_cling' && f.clingTarget && f.clingTarget.edge === 'top';
+    const hipY = -12 + c * 4.8;
+    const shY = -23 + c * 7.2;
+    const headY = -29.5 + c * 8.2;
     const moving = Math.abs(f.vx) > 20 && f.grounded;
-    const s1 = moving ? Math.sin(f.runPhase) : 0, s2 = moving ? Math.sin(f.runPhase + Math.PI) : 0;
+    const s1 = moving ? Math.sin(f.runPhase) : 0;
+    const s2 = moving ? Math.sin(f.runPhase + Math.PI) : 0;
 
-    if (f.grounded) {
-      ctx.save(); ctx.fillStyle = 'rgba(15,23,42,0.14)';
-      ctx.beginPath(); ctx.ellipse(0, 1, 10 + c * 2, 2.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    if (f.grounded && !paused) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(15,23,42,0.14)';
+      ctx.beginPath(); ctx.ellipse(0, 1, 10 + c * 2, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
     }
 
+    // Legs with realistic mid-air knee tuck & squat-jump bend!
     ctx.lineWidth = 2.6;
     ctx.beginPath();
-    if (!f.grounded) {
+    if (f.mode === 'wall_cling') {
+      const dangle = Math.sin(t * 3 + f.side) * 2;
+      if (edgeTop) {
+        ctx.moveTo(0, hipY); ctx.lineTo(-3 + dangle, -4); ctx.lineTo(-4 + dangle, 4);
+        ctx.moveTo(0, hipY); ctx.lineTo(3 + dangle * 0.6, -4); ctx.lineTo(4 + dangle * 0.6, 4);
+      } else {
+        ctx.moveTo(0, hipY); ctx.lineTo(-dir * 4, -6); ctx.lineTo(-dir * 3 + dangle, 0);
+        ctx.moveTo(0, hipY); ctx.lineTo(dir * 3, -7); ctx.lineTo(dir * 1 + dangle * 0.5, -1);
+      }
+    } else if (!f.grounded) {
       const tuck = Math.max(-1, Math.min(1, f.vy / 280));
       ctx.moveTo(0, hipY); ctx.lineTo(dir * 6, hipY + 4 + tuck * 2); ctx.lineTo(dir * 1, hipY + 10);
       ctx.moveTo(0, hipY); ctx.lineTo(-dir * 6, hipY + 5); ctx.lineTo(-dir * 9, hipY + 11 - tuck * 2);
@@ -2536,39 +2523,58 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     }
     ctx.stroke();
 
-    const lean = dir * (moving ? 2.8 : 0.8 + c * 2);
+    const lean = f.mode === 'wall_cling' ? (edgeTop ? 0 : -dir * 2) : dir * (moving ? 2.8 : 0.8 + c * 2);
     ctx.beginPath(); ctx.moveTo(0, hipY); ctx.lineTo(lean, shY); ctx.stroke();
-    ctx.beginPath(); ctx.arc(lean, headY, 5.2, 0, Math.PI * 2); ctx.fill();
 
+    // Head + headband tie
+    ctx.beginPath(); ctx.arc(lean, headY, 5.2, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = f.accent; ctx.lineWidth = 1.9;
     ctx.beginPath();
     ctx.moveTo(lean - dir * 4.2, headY - 1);
     ctx.quadraticCurveTo(lean - dir * 9, headY - 1 + Math.sin(t * 9 + f.side) * 2.5, lean - dir * 13, headY + 1 + Math.cos(t * 8 + f.side) * 2.5);
     ctx.stroke();
 
+    // Off-arm
     ctx.strokeStyle = f.color; ctx.lineWidth = 2.2;
-    ctx.beginPath(); ctx.moveTo(lean, shY + 1);
-    if (f.weapon === 'bow') ctx.lineTo(lean + Math.cos(f.aimAngle) * 7, shY + 1 + Math.sin(f.aimAngle) * 7);
-    else ctx.lineTo(lean - dir * 7, shY + 8);
+    ctx.beginPath();
+    ctx.moveTo(lean, shY + 1);
+    if (f.mode === 'wall_cling') {
+      if (edgeTop) ctx.lineTo(lean - 7, headY - 8);
+      else ctx.lineTo(-dir * 9, headY - 2);
+    } else if (f.weapon === 'bow') {
+      ctx.lineTo(lean + Math.cos(f.aimAngle) * 7, shY + 1 + Math.sin(f.aimAngle) * 7);
+    } else {
+      ctx.lineTo(lean - dir * 7, shY + 8);
+    }
     ctx.stroke();
 
-    ctx.save(); ctx.translate(lean, shY + 1);
-    const swing = f.attackTimer > 0 && (f.weapon === 'sword' || f.weapon === 'dagger') ? dir * (0.9 - (f.attackTimer / 0.24) * 1.8) : 0;
+    // Weapon arm aimed at opponent
+    ctx.save();
+    ctx.translate(lean, shY + 1);
+    const swing = f.attackTimer > 0 && (f.weapon === 'sword' || f.weapon === 'dagger')
+      ? dir * (0.9 - (f.attackTimer / 0.24) * 1.8)
+      : 0;
     ctx.rotate(f.aimAngle + swing);
     ctx.strokeStyle = f.color; ctx.lineWidth = 2.3;
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(10, 0); ctx.stroke();
 
     if (f.weapon === 'sword') {
-      ctx.strokeStyle = f.accent; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(10, -4); ctx.lineTo(10, 4); ctx.stroke();
-      ctx.strokeStyle = '#334155'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(31, 0); ctx.stroke();
+      ctx.strokeStyle = f.accent; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(10, -4); ctx.lineTo(10, 4); ctx.stroke();
+      ctx.strokeStyle = '#334155'; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(31, 0); ctx.stroke();
     } else if (f.weapon === 'dagger') {
-      ctx.strokeStyle = '#475569'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(21, 0); ctx.stroke();
+      ctx.strokeStyle = '#475569'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(21, 0); ctx.stroke();
     } else if (f.weapon === 'bow') {
-      ctx.strokeStyle = '#78350f'; ctx.lineWidth = 2.1; ctx.beginPath(); ctx.arc(7, 0, 10, -1.1, 1.1); ctx.stroke();
+      ctx.strokeStyle = '#78350f'; ctx.lineWidth = 2.1;
+      ctx.beginPath(); ctx.arc(7, 0, 10, -1.1, 1.1); ctx.stroke();
       ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(11.5, -8.8); ctx.lineTo(f.attackTimer > 0 ? 4 : 9, 0); ctx.lineTo(11.5, 8.8); ctx.stroke();
     } else if (f.weapon === 'gun') {
-      ctx.fillStyle = '#1e293b'; ctx.fillRect(9, -2.6, 12, 3.8); ctx.fillRect(9, 1, 3.5, 4.5);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(9, -2.6, 12, 3.8);
+      ctx.fillRect(9, 1, 3.5, 4.5);
     }
     ctx.restore();
     ctx.restore();
@@ -2581,116 +2587,102 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     let dt = Math.min(0.033, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
 
-    // Check vanish / 3s idle respawn!
-    if (hasBlockingUI()) {
-      vanishFighters();
-    } else if (hiddenByUser && (now - lastInteractionAt) >= IDLE_RESPAWN_MS) {
-      respawnFighters();
-    }
+    setPauseState(computeShouldPause());
 
     if (hitstop > 0) { hitstop -= dt; dt *= 0.14; }
     t += dt;
 
     updatePlatforms();
-    if (!hiddenByUser) {
-      stepFighter(left, right, dt);
-      stepFighter(right, left, dt);
-    }
+    stepFighter(left, right, dt);
+    stepFighter(right, left, dt);
     stepSprings(dt);
     stepSignalDots(dt);
 
     ctx.clearRect(0, 0, W, H);
 
-    // Smoke puffs (always draw so vanish/respawn smoke finishes smoothly!)
-    for (let i = smokes.length - 1; i >= 0; i--) {
-      const sm = smokes[i];
-      sm.life -= dt; if (sm.life <= 0) { smokes.splice(i, 1); continue; }
-      sm.x += sm.vx * dt; sm.y += sm.vy * dt; sm.r += sm.grow * dt; sm.vx *= 0.93;
-      ctx.save(); ctx.globalAlpha = Math.max(0, (sm.life / sm.max) * 0.62);
-      ctx.fillStyle = sm.color; ctx.beginPath(); ctx.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const pr = projectiles[i];
+      pr.life -= dt;
+      if (pr.g) pr.vy += pr.g * dt;
+      pr.x += pr.vx * dt; pr.y += pr.vy * dt;
+      checkSignalDotHit(pr.x, pr.y, pr.vx, pr.vy);
+
+      for (const p of platforms) {
+        if (pr.x >= p.x && pr.x <= p.x + p.w && pr.y >= p.top && pr.y <= p.bottom && pr.kind === 'bullet' && Math.random() < 0.12) {
+          impulseEl(p.el, pr.vx * 0.015, 6, 0);
+        }
+      }
+
+      const foe = pr.owner === left ? right : left;
+      const hitFoe = Math.hypot(pr.x - foe.x, pr.y - (foe.y - 18)) < 17;
+      if (hitFoe || pr.life <= 0 || pr.x < -30 || pr.x > W + 30 || pr.y < -30 || pr.y > H + 30) {
+        if (hitFoe) {
+          spawnSparks(pr.x, pr.y, pr.kind === 'bullet' ? '#fde047' : pr.owner.accent, 12);
+          foe.vx += Math.sign(pr.vx) * (pr.kind === 'bullet' ? 140 : 110);
+          foe.vy = Math.min(foe.vy, -65);
+          hitstop = 0.028;
+        }
+        projectiles.splice(i, 1);
+        continue;
+      }
+
+      ctx.save();
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(Math.atan2(pr.vy, pr.vx));
+      if (pr.kind === 'arrow') {
+        ctx.strokeStyle = pr.color; ctx.lineWidth = 1.9;
+        ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(8, 0); ctx.stroke();
+        ctx.fillStyle = '#475569';
+        ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(4, -2.8); ctx.lineTo(4, 2.8); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = pr.owner.accent; ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(-16, -3); ctx.moveTo(-12, 0); ctx.lineTo(-16, 3); ctx.stroke();
+      } else {
+        ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(4, 0); ctx.stroke();
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(4, 0); ctx.stroke();
+      }
+      ctx.restore();
     }
 
-    if (!hiddenByUser) {
-      for (let i = projectiles.length - 1; i >= 0; i--) {
-        const pr = projectiles[i];
-        pr.life -= dt;
-        if (pr.g) pr.vy += pr.g * dt;
-        pr.x += pr.vx * dt; pr.y += pr.vy * dt;
-        checkSignalDotHit(pr.x, pr.y, pr.vx, pr.vy);
-
-        for (const p of platforms) {
-          if (pr.x >= p.x && pr.x <= p.x + p.w && pr.y >= p.top && pr.y <= p.bottom && pr.kind === 'bullet' && Math.random() < 0.12) {
-            impulseEl(p.el, pr.vx * 0.015, 6, 0);
-          }
-        }
-
-        const foe = pr.owner === left ? right : left;
-        const hitFoe = Math.hypot(pr.x - foe.x, pr.y - (foe.y - 18)) < 17;
-        if (hitFoe || pr.life <= 0 || pr.x < -30 || pr.x > W + 30 || pr.y < -30 || pr.y > H + 30) {
-          if (hitFoe) {
-            spawnSparks(pr.x, pr.y, pr.kind === 'bullet' ? '#fde047' : pr.owner.accent, 12);
-            foe.vx += Math.sign(pr.vx) * (pr.kind === 'bullet' ? 140 : 110);
-            foe.vy = Math.min(foe.vy, -65);
-            hitstop = 0.028;
-          }
-          projectiles.splice(i, 1);
-          continue;
-        }
-
-        ctx.save(); ctx.translate(pr.x, pr.y); ctx.rotate(Math.atan2(pr.vy, pr.vx));
-        if (pr.kind === 'arrow') {
-          ctx.strokeStyle = pr.color; ctx.lineWidth = 1.9; ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(8, 0); ctx.stroke();
-          ctx.fillStyle = '#475569'; ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(4, -2.8); ctx.lineTo(4, 2.8); ctx.closePath(); ctx.fill();
-          ctx.strokeStyle = pr.owner.accent; ctx.lineWidth = 1.4;
-          ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(-16, -3); ctx.moveTo(-12, 0); ctx.lineTo(-16, 3); ctx.stroke();
-        } else {
-          ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(4, 0); ctx.stroke();
-          ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(4, 0); ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      for (let i = shells.length - 1; i >= 0; i--) {
-        const sh = shells[i];
-        sh.life -= dt; if (sh.life <= 0) { shells.splice(i, 1); continue; }
-        sh.vy += 620 * dt; sh.x += sh.vx * dt; sh.y += sh.vy * dt; sh.rot += sh.vrot * dt;
-        ctx.save(); ctx.translate(sh.x, sh.y); ctx.rotate(sh.rot); ctx.globalAlpha = Math.max(0, sh.life);
-        ctx.fillStyle = '#d97706'; ctx.fillRect(-2, -1, 4, 2); ctx.restore();
-      }
-
-      for (let i = slashes.length - 1; i >= 0; i--) {
-        const sl = slashes[i];
-        sl.life -= dt; if (sl.life <= 0) { slashes.splice(i, 1); continue; }
-        const p = sl.life / sl.max;
-        ctx.save(); ctx.translate(sl.x, sl.y); ctx.rotate(sl.ang); ctx.globalAlpha = p;
-        ctx.strokeStyle = sl.color; ctx.lineWidth = 3.6 * p; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.arc(0, 0, sl.r, -0.7, 0.7); ctx.stroke(); ctx.restore();
-      }
-
-      drawStickman(left);
-      drawStickman(right);
+    for (let i = shells.length - 1; i >= 0; i--) {
+      const sh = shells[i];
+      sh.life -= dt; if (sh.life <= 0) { shells.splice(i, 1); continue; }
+      sh.vy += 620 * dt; sh.x += sh.vx * dt; sh.y += sh.vy * dt; sh.rot += sh.vrot * dt;
+      ctx.save(); ctx.translate(sh.x, sh.y); ctx.rotate(sh.rot); ctx.globalAlpha = Math.max(0, sh.life);
+      ctx.fillStyle = '#d97706'; ctx.fillRect(-2, -1, 4, 2); ctx.restore();
     }
 
-    // Sparks & Fire particles (always draw smoothly!)
+    for (let i = slashes.length - 1; i >= 0; i--) {
+      const sl = slashes[i];
+      sl.life -= dt; if (sl.life <= 0) { slashes.splice(i, 1); continue; }
+      const p = sl.life / sl.max;
+      ctx.save(); ctx.translate(sl.x, sl.y); ctx.rotate(sl.ang); ctx.globalAlpha = p;
+      ctx.strokeStyle = sl.color; ctx.lineWidth = 3.6 * p; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(0, 0, sl.r, -0.7, 0.7); ctx.stroke(); ctx.restore();
+    }
+
+    drawStickman(left);
+    drawStickman(right);
+
     for (let i = particles.length - 1; i >= 0; i--) {
       const pt = particles[i];
       pt.life -= dt; if (pt.life <= 0) { particles.splice(i, 1); continue; }
       pt.x += pt.vx * dt; pt.y += pt.vy * dt;
       if (pt.kind === 'spark') pt.vy += 420 * dt;
-      else if (pt.kind === 'fire') pt.r *= 0.96;
       ctx.save(); ctx.globalAlpha = Math.max(0, pt.life / pt.max); ctx.fillStyle = pt.color;
-      ctx.beginPath(); ctx.arc(pt.x, pt.y, Math.max(0.6, pt.r), 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
     }
   }
 
   setTimeout(() => {
     updatePlatforms();
     const iw = platforms.find(p => p.isInput) || platforms[0];
-    const cx = iw ? iw.cx : W * 0.5, ty = iw ? iw.top : H * 0.35;
+    const cx = iw ? iw.cx : W * 0.5;
+    const ty = iw ? iw.top : H * 0.35;
     left.x = cx - 80; left.y = ty;
     right.x = cx + 80; right.y = ty;
-    spawnFireBurst(left.x, left.y, left.accent, 14);
-    spawnFireBurst(right.x, right.y, right.accent, 14);
+    setPauseState(computeShouldPause());
     requestAnimationFrame(loop);
   }, 120);
 })();
