@@ -1248,3 +1248,35 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
   opacity:.55;
   cursor:wait;
 }
+
+
+/* === v21: Cancel round button shows number directly, synced with Tạo QR / Sắp trễ === */
+.cancel-filter-btn{
+  width:32px;
+  height:32px;
+  padding:0;
+  border:0;
+  border-radius:999px;
+  background:#166534;
+  color:#fff;
+  font:800 13px/1 inherit;
+  box-shadow:0 4px 10px #1665341f;
+  animation:none;
+}
+.cancel-filter-btn[aria-expanded="true"]{
+  background:#14532d;
+  color:#fff;
+  transform:scale(.96);
+}
+.cancel-filter-btn.has-cancel{
+  background:#fffbeb;
+  border:1px solid #fde68a;
+  color:#92400e;
+  box-shadow:0 2px 8px rgba(217,119,6,.18);
+  animation:soonPulseSoft 2.3s ease-in-out infinite;
+}
+.cancel-filter-btn.has-cancel[aria-expanded="true"]{
+  background:#fef3c7;
+  border:1px solid #fcd34d;
+  color:#92400e;
+}

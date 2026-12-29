@@ -1649,11 +1649,10 @@ document.addEventListener('click', event => {
 
   function updateCancelBadge(n) {
     const num = Math.max(0, Number(n || 0));
-    if (countEl) {
-      countEl.textContent = num > 99 ? '99+' : String(num);
-      countEl.classList.toggle('hidden', num <= 0);
-    }
-    btn.title = num > 0 ? `Đơn yêu cầu hủy (${num})` : 'Đơn yêu cầu hủy';
+    btn.textContent = num > 99 ? '99+' : String(num);
+    btn.classList.toggle('has-cancel', num > 0);
+    btn.setAttribute('aria-label', `Đơn yêu cầu hủy: ${num}`);
+    btn.title = num > 0 ? `Đơn yêu cầu hủy (${num})` : 'Đơn yêu cầu hủy (0)';
   }
 
   function renderCancelList() {
