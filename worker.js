@@ -92,14 +92,14 @@ async function getSapoConfig(env) {
       String(env.SAPO_MARKET_TOKEN || '').trim()
     );
     if (hasAnySaved) {
-      throw new Error('Token Sapo đã hết hạn hoặc sắp hết hạn. Mở Sapo trên Edge, tải lại danh sách đơn để extension đồng bộ token mới, rồi thử lại.');
+      throw new Error('Token Sapo đã hết hạn hoặc sắp hết hạn. Hãy kiểm tra bot.mjs trên PC TV đang chạy và có skuSyncSecret đúng.');
     }
-    throw new Error('Chưa có token Sapo. Mở Sapo trên Edge, tải danh sách đơn để extension bắt token và đồng bộ lên Worker.');
+    throw new Error('Chưa có token Sapo. Hãy chạy bot.mjs trên PC TV (đã điền skuSyncSecret) để tự đồng bộ token.');
   }
   return {
     origin: parsed.origin,
     headers,
-    source: hasUsableSynced ? 'extension-kv' : 'cloudflare-secret',
+    source: hasUsableSynced ? 'bot-kv' : 'cloudflare-secret',
     syncedAt: hasUsableSynced ? Number(synced?.capturedAt || 0) : 0,
     query: {
       channelType: String(synced?.channelType || env.SAPO_CHANNEL_TYPE || ''),
@@ -638,7 +638,7 @@ async function fetchOrdersPage(config, env, page, scope = 'hot', requestSignal =
     lastStatus = response.status;
     if (response.ok) break;
     if (response.status === 401 || response.status === 403) {
-      throw new Error('Phiên Sapo hết hạn hoặc bị từ chối (401/403). Hãy mở Sapo trên Edge để extension tự đồng bộ token mới, rồi thử lại.');
+      throw new Error('Phiên Sapo hết hạn hoặc bị từ chối (401/403). Hãy kiểm tra bot.mjs trên PC TV để tự đồng bộ token mới.');
     }
     const retryable = response.status === 429 || [500, 502, 503, 504].includes(response.status);
     if (!retryable || attempt + 1 >= SAPO_RETRY_ATTEMPTS) {
@@ -778,7 +778,7 @@ async function syncSapoAuth(request, env) {
     origin: 'https://market-place.sapoapps.vn',
     capturedAt: Number(payload?.capturedAt) > 0 ? Number(payload.capturedAt) : Date.now(),
     savedAt: Date.now(),
-    source: 'edge-extension',
+    source: 'bot-pc',
     connectionIds: String(payload?.connectionIds || '').slice(0, 4000),
     channelType: String(payload?.channelType || '').slice(0, 200),
     sortBy: String(payload?.sortBy || '').slice(0, 100),
@@ -1434,7 +1434,7 @@ export class PrintBroker {
       safetyTimer: null
     };
     trigger.safetyTimer = setTimeout(() => {
-      this.failTrigger(trigger, 'Sapo không trả PDF trong thời gian chờ. Kiểm tra Edge, phiên đăng nhập Sapo và kết nối Bridge.');
+      this.failTrigger(trigger, 'Sapo không trả PDF trong thời gian chờ. Kiểm tra bot.mjs trên PC TV và phiên đăng nhập Sapo.');
     }, 46000);
     this.inFlightTriggers.set(triggerId, trigger);
     try {
@@ -1443,7 +1443,7 @@ export class PrintBroker {
     } catch (_) {
       clearTimeout(trigger.safetyTimer);
       this.inFlightTriggers.delete(triggerId);
-      return { ok: false, error: 'Không gửi được yêu cầu tới Sapo Print Bridge.' };
+      return { ok: false, error: 'Không gửi được yêu cầu tới bot.mjs trên PC TV.' };
     }
   }
 
@@ -1509,7 +1509,7 @@ export class PrintBroker {
     }
     for (const trigger of [...this.inFlightTriggers.values()]) {
       if (trigger.bridge === socket) {
-        this.failTrigger(trigger, 'Sapo Print Bridge bị ngắt kết nối trong lúc chờ PDF. Hãy thử lại.');
+        this.failTrigger(trigger, 'Kết nối tới bot.mjs bị ngắt trong lúc chờ PDF. Hãy thử lại.');
       }
     }
     for (const [reqId, entry] of [...this.pendingAscam.entries()]) {
@@ -1601,7 +1601,7 @@ export class PrintBroker {
       waiter.timer = setTimeout(() => {
         trigger.printWaiters.delete(waiter);
         this.cleanupTriggerIfOrphan(trigger);
-        resolve({ ok: false, stage: 'sapo-bridge', error: 'Sapo không trả PDF trong thời gian chờ. Kiểm tra Edge, phiên đăng nhập Sapo và kết nối Bridge.' });
+        resolve({ ok: false, stage: 'sapo-bridge', error: 'Sapo không trả PDF trong thời gian chờ. Kiểm tra bot.mjs trên PC TV và phiên đăng nhập Sapo.' });
       }, 45000);
       trigger.printWaiters.add(waiter);
     });
@@ -1764,7 +1764,7 @@ export class PrintBroker {
       if (!agentInfo.socket) {
         return json({ ok: false, error: agentInfo.reason === 'stale' ? 'Print Agent bị treo kết nối (quá hạn nhịp tim). Hãy kiểm tra Print Agent rồi thử lại.' : 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent.' }, 503);
       }
-      if (!bridge) return json({ ok: false, error: 'Sapo Print Bridge chưa kết nối. Hãy mở Edge, đăng nhập Sapo và bật extension.' }, 503);
+      if (!bridge) return json({ ok: false, error: 'Bot PC Sapo chưa kết nối. Hãy kiểm tra bot.mjs trên PC TV đã chạy và có skuBridgeToken đúng.' }, 503);
       let body;
       try { body = await request.json(); } catch { return json({ ok: false, error: 'Dữ liệu yêu cầu không hợp lệ.' }, 400); }
       const orderId = String(body.orderId || '');
@@ -1810,7 +1810,7 @@ export class PrintBroker {
       if (!agentInfo.socket) {
         return json({ ok: false, error: agentInfo.reason === 'stale' ? 'Print Agent bị treo kết nối (quá hạn nhịp tim). Hãy kiểm tra Print Agent trên máy tính cửa hàng rồi thử lại.' : 'Máy tính in chưa kết nối. Hãy bật Windows và Print Agent.' }, 503);
       }
-      if (!bridge) return json({ ok: false, error: 'Sapo Print Bridge chưa kết nối. Hãy mở Edge, đăng nhập Sapo và bật extension.' }, 503);
+      if (!bridge) return json({ ok: false, error: 'Bot PC Sapo chưa kết nối. Hãy kiểm tra bot.mjs trên PC TV đã chạy và có skuBridgeToken đúng.' }, 503);
       let body;
       try { body = await request.json(); } catch { return json({ ok: false, error: 'Dữ liệu yêu cầu không hợp lệ.' }, 400); }
       const orderId = String(body.orderId || '');

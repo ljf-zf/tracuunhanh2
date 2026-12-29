@@ -276,7 +276,7 @@ async function updatePrinterStatus() {
       zaloDot.title = zaloConnected ? 'Zalo Bot đã sẵn sàng (tam giác)' : 'Zalo Bot thiếu Token/Gemini Key (tam giác)';
     }
     agentDot.title = connected ? `Máy in đã kết nối (tròn)${version ? ' · Agent v' + version : ''}` : 'Máy in chưa kết nối (tròn)';
-    bridgeDot.title = bridgeConnected ? 'Sapo Bridge đã kết nối (vuông)' : 'Sapo Bridge chưa kết nối (vuông)';
+    bridgeDot.title = bridgeConnected ? 'Bot PC Sapo đã kết nối (vuông)' : 'Bot PC Sapo chưa kết nối (vuông)';
     indicator.setAttribute('aria-label', `${agentDot.title}; ${bridgeDot.title}${ascamDot ? '; ' + ascamDot.title : ''}${zaloDot ? '; ' + zaloDot.title : ''}`);
   } catch (_) {
     indicator.className = 'printer-status';
@@ -690,7 +690,7 @@ async function search(query, { force = false } = {}) {
       catch (_) { throw new Error(`Worker trả phản hồi không phải JSON (HTTP ${response.status}).`); }
       if (!response.ok) {
         if (response.status === 503 && data.code === 'SAPO_AUTH_REQUIRED') {
-          throw new Error('Chưa có phiên Sapo hợp lệ trên Worker. Hãy mở Sapo trên Edge và tải lại trang; Sapo Print Bridge sẽ tự đồng bộ token khi đã bật đồng bộ xác thực.');
+          throw new Error('Chưa có phiên Sapo hợp lệ trên Worker. Hãy kiểm tra bot.mjs trên PC TV đã chạy và cấu hình đúng skuSyncSecret.');
         }
         throw new Error(data.error || `Không tìm được đơn hàng (HTTP ${response.status}).`);
       }
