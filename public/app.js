@@ -1649,10 +1649,13 @@ document.addEventListener('click', event => {
 
   function updateCancelBadge(n) {
     const num = Math.max(0, Number(n || 0));
-    btn.textContent = num > 99 ? '99+' : String(num);
+    if (countEl) {
+      countEl.textContent = num > 99 ? '99+' : String(num);
+      countEl.classList.remove('hidden');
+    }
     btn.classList.toggle('has-cancel', num > 0);
-    btn.setAttribute('aria-label', `Đơn yêu cầu hủy: ${num}`);
-    btn.title = num > 0 ? `Đơn yêu cầu hủy (${num})` : 'Đơn yêu cầu hủy (0)';
+    btn.setAttribute('aria-label', `Yêu cầu hủy: ${num}`);
+    btn.title = `Yêu cầu hủy (${num})`;
   }
 
   function renderCancelList() {
@@ -1802,4 +1805,21 @@ document.addEventListener('click', event => {
 
   loadCancelOrders({ force: false, silent: true });
   setInterval(() => loadCancelOrders({ force: false, silent: true }), 180000);
+})();
+
+
+// === v25: Toggle stickman duel visibility based on search input value ===
+(function initStickmanDuelToggle() {
+  const input = $('last4');
+  const wrap = input?.closest('.input-wrap');
+  const clearBtn = $('clear');
+  if (!input || !wrap) return;
+  const sync = () => {
+    wrap.classList.toggle('has-value', Boolean(String(input.value || '').trim()));
+  };
+  input.addEventListener('input', sync);
+  input.addEventListener('change', sync);
+  input.addEventListener('blur', sync);
+  if (clearBtn) clearBtn.addEventListener('click', () => setTimeout(sync, 0));
+  sync();
 })();

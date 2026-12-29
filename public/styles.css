@@ -1280,3 +1280,211 @@ input{font:inherit;outline:none}#password{width:100%;height:50px;border:1px soli
   border:1px solid #fcd34d;
   color:#92400e;
 }
+
+
+/* === v25: Synced Yêu cầu hủy pill + animated Tìm kiếm... + lively stickman sword duel === */
+.search-title-anim{
+  display:inline-flex;
+  align-items:baseline;
+  gap:1px;
+  white-space:nowrap;
+}
+.typing-dots{
+  display:inline-flex;
+  margin-left:1px;
+}
+.typing-dots span{
+  opacity:0;
+  animation:typingDot 1.35s infinite;
+}
+.typing-dots span:nth-child(2){animation-delay:.22s}
+.typing-dots span:nth-child(3){animation-delay:.44s}
+@keyframes typingDot{
+  0%,18%{opacity:0;transform:translateY(0)}
+  35%,68%{opacity:1;transform:translateY(-2px)}
+  85%,100%{opacity:0;transform:translateY(0)}
+}
+
+/* Override cancel button to full pill matching Nhập hàng (=0) & Sắp trễ (>0) */
+.cancel-filter-btn,
+.cancel-filter-btn[aria-expanded="true"]{
+  position:static;
+  width:auto;
+  min-width:0;
+  height:32px;
+  padding:0 9px;
+  border-radius:10px;
+  border:1px solid #c9e2d0;
+  background:#eef7f0;
+  color:#14532d;
+  font:750 12px/1 inherit;
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  white-space:nowrap;
+  box-shadow:none;
+  animation:none;
+  transform:none;
+}
+.cancel-filter-btn:active{transform:scale(.96)}
+.cancel-filter-btn .cancel-filter-count{
+  position:static;
+  top:auto;
+  right:auto;
+  min-width:19px;
+  height:19px;
+  padding:0 5px;
+  border:0;
+  border-radius:99px;
+  background:#166534;
+  color:#fff;
+  font-size:10.5px;
+  font-weight:850;
+  line-height:1;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+}
+.cancel-filter-btn.has-cancel,
+.cancel-filter-btn.has-cancel[aria-expanded="true"]{
+  background:#fffbeb;
+  border:1px solid #fde68a;
+  color:#92400e;
+  box-shadow:0 2px 8px rgba(217,119,6,.18);
+  animation:soonPulseSoft 2.3s ease-in-out infinite;
+}
+.cancel-filter-btn.has-cancel .cancel-filter-count{
+  background:#d97706;
+  color:#fff;
+}
+@media(max-width:519px){
+  .cancel-filter-btn{height:30px;padding:0 7px;font-size:11px;gap:4px;border-radius:9px}
+  .cancel-filter-btn .cancel-filter-count{min-width:17px;height:17px;font-size:10px;padding:0 4px}
+  .carrier-filter-btn{height:30px;padding:0 8px;font-size:11px}
+}
+
+/* Stickman sword duel inside .input-wrap */
+.input-wrap{
+  position:relative;
+}
+.stickman-duel{
+  position:absolute;
+  left:34px;
+  right:34px;
+  top:3px;
+  bottom:3px;
+  pointer-events:none;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  overflow:hidden;
+  opacity:1;
+  transition:opacity .16s ease, visibility .16s ease;
+}
+.stickman-duel svg{
+  width:100%;
+  max-width:240px;
+  height:100%;
+  display:block;
+}
+.input-wrap:focus-within .stickman-duel,
+.input-wrap.has-value .stickman-duel{
+  opacity:0;
+  visibility:hidden;
+}
+
+/* Choreographed duel loop (2.4s lively fighting cycle) */
+.duel-left{transform-origin:66px 26px;animation:duelLeftMove 2.4s cubic-bezier(.4,.05,.35,1) infinite}
+.duel-right{transform-origin:154px 26px;animation:duelRightMove 2.4s cubic-bezier(.4,.05,.35,1) infinite}
+.sword-arm-l{transform-origin:66px 19px;animation:swordSlashL 2.4s cubic-bezier(.35,.05,.25,1) infinite}
+.sword-arm-r{transform-origin:154px 19px;animation:swordSlashR 2.4s cubic-bezier(.35,.05,.25,1) infinite}
+.leg-l1{transform-origin:65px 27px;animation:legKickA 0.48s ease-in-out infinite alternate}
+.leg-l2{transform-origin:65px 27px;animation:legKickB 0.48s ease-in-out infinite alternate}
+.leg-r1{transform-origin:155px 27px;animation:legKickA 0.48s ease-in-out infinite alternate-reverse}
+.leg-r2{transform-origin:155px 27px;animation:legKickB 0.48s ease-in-out infinite alternate-reverse}
+.scarf-l{transform-origin:62px 12px;animation:scarfWave .5s ease-in-out infinite alternate}
+.scarf-r{transform-origin:158px 12px;animation:scarfWave .5s ease-in-out infinite alternate-reverse}
+.clash-sparks{transform-origin:110px 14px;animation:sparkBurst 2.4s ease-out infinite}
+.clash-ring{transform-origin:110px 14px;animation:ringPulse 2.4s ease-out infinite}
+.dust-l{animation:dustPuffL 2.4s ease-out infinite}
+.dust-r{animation:dustPuffR 2.4s ease-out infinite}
+
+@keyframes duelLeftMove{
+  0%{transform:translateX(-14px) rotate(-4deg)}
+  18%{transform:translateX(26px) rotate(10deg)}
+  28%{transform:translateX(22px) rotate(-6deg)}
+  44%{transform:translateX(10px) translateY(-5px) rotate(8deg)}
+  58%{transform:translateX(28px) rotate(13deg)}
+  72%{transform:translateX(16px) rotate(-9deg)}
+  86%{transform:translateX(-6px) translateY(-3px) rotate(-5deg)}
+  100%{transform:translateX(-14px) rotate(-4deg)}
+}
+@keyframes duelRightMove{
+  0%{transform:translateX(14px) rotate(4deg)}
+  18%{transform:translateX(-26px) rotate(-10deg)}
+  28%{transform:translateX(-22px) rotate(6deg)}
+  44%{transform:translateX(-10px) translateY(-5px) rotate(-8deg)}
+  58%{transform:translateX(-28px) rotate(-13deg)}
+  72%{transform:translateX(-16px) rotate(9deg)}
+  86%{transform:translateX(6px) translateY(-3px) rotate(5deg)}
+  100%{transform:translateX(14px) rotate(4deg)}
+}
+@keyframes swordSlashL{
+  0%{transform:rotate(-35deg)}
+  16%{transform:rotate(28deg)}
+  24%{transform:rotate(-10deg)}
+  40%{transform:rotate(-58deg)}
+  56%{transform:rotate(32deg)}
+  68%{transform:rotate(-20deg)}
+  82%{transform:rotate(12deg)}
+  100%{transform:rotate(-35deg)}
+}
+@keyframes swordSlashR{
+  0%{transform:rotate(35deg)}
+  16%{transform:rotate(-28deg)}
+  24%{transform:rotate(10deg)}
+  40%{transform:rotate(58deg)}
+  56%{transform:rotate(-32deg)}
+  68%{transform:rotate(20deg)}
+  82%{transform:rotate(-12deg)}
+  100%{transform:rotate(35deg)}
+}
+@keyframes legKickA{from{transform:rotate(-10deg)}to{transform:rotate(12deg)}}
+@keyframes legKickB{from{transform:rotate(12deg)}to{transform:rotate(-10deg)}}
+@keyframes scarfWave{from{transform:rotate(-8deg) scaleX(.9)}to{transform:rotate(10deg) scaleX(1.12)}}
+@keyframes sparkBurst{
+  0%,14%{opacity:0;transform:scale(.2)}
+  18%{opacity:1;transform:scale(1.15)}
+  26%{opacity:0;transform:scale(1.5)}
+  52%{opacity:0;transform:scale(.2)}
+  58%{opacity:1;transform:scale(1.3)}
+  67%{opacity:0;transform:scale(1.6)}
+  100%{opacity:0;transform:scale(.2)}
+}
+@keyframes ringPulse{
+  0%,15%{opacity:0;transform:scale(.3)}
+  19%{opacity:.85;transform:scale(.9)}
+  29%{opacity:0;transform:scale(1.75)}
+  54%{opacity:0;transform:scale(.3)}
+  59%{opacity:.9;transform:scale(1.0)}
+  70%{opacity:0;transform:scale(1.9)}
+  100%{opacity:0;transform:scale(.3)}
+}
+@keyframes dustPuffL{
+  0%,12%{opacity:0;transform:translate(0,0) scale(.6)}
+  18%{opacity:.7;transform:translate(-8px,-2px) scale(1.2)}
+  30%{opacity:0;transform:translate(-16px,-5px) scale(1.6)}
+  54%{opacity:0;transform:translate(0,0) scale(.6)}
+  59%{opacity:.7;transform:translate(-10px,-2px) scale(1.3)}
+  72%{opacity:0;transform:translate(-18px,-5px) scale(1.6)}
+  100%{opacity:0}
+}
+@keyframes dustPuffR{
+  0%,12%{opacity:0;transform:translate(0,0) scale(.6)}
+  18%{opacity:.7;transform:translate(8px,-2px) scale(1.2)}
+  30%{opacity:0;transform:translate(16px,-5px) scale(1.6)}
+  54%{opacity:0;transform:translate(0,0) scale(.6)}
+  59%{opacity:.7;transform:translate(10px,-2px) scale(1.3)}
+  72%{opacity:0;transform:translate(18px,-5px) scale(1.6)}
+  100%{opacity:0}
+}
