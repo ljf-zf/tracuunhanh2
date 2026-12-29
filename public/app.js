@@ -1832,7 +1832,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   setTimeout(dismiss, 3400);
 };
 
-// === v31 FINAL: Smoke-Vanish (3s Idle Fire Respawn), Guaranteed Exact-Height Climb (Zigzag/Arc/Straight/Rocket) & Complete 2D Stickman Arena ===
+// === v32: Smoke-Vanish (3s Idle Fire Respawn), Guaranteed Exact-Height Climb (Zigzag/Arc/Straight/Rocket) & Complete 2D Stickman Arena ===
 (function initStickmanArenaV31Final() {
   const canvas = $('duel-canvas');
   const input = $('last4');
@@ -1934,13 +1934,14 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     shells.length = 0;
   }
 
-  function pickRandomTopPlatform() {
+  function pickRandomArenaPlatform(excludeEl = null) {
     updatePlatforms();
-    const candidates = platforms.filter(p => !p.el?.classList?.contains('order-card'));
-    if (candidates.length) return candidates[Math.floor(Math.random() * candidates.length)];
+    const pool = platforms.filter(p => p.el !== excludeEl);
+    if (pool.length) return pool[Math.floor(Math.random() * pool.length)];
     if (platforms.length) return platforms[Math.floor(Math.random() * platforms.length)];
-    return { x: W * 0.25, w: W * 0.5, cx: W * 0.5, top: H * 0.3, el: null };
+    return { x: W * 0.25, w: W * 0.5, cx: W * 0.5, top: H * 0.36, el: null };
   }
+  function pickRandomTopPlatform() { return pickRandomArenaPlatform(null); }
 
   function respawnFighters() {
     if (!hiddenByUser) return;
@@ -2177,7 +2178,8 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
       diveAlpha: 1,
       zigzagBounces: 0,
       targetPlat: null,
-      portalCooldown: 4 + Math.random() * 4
+      portalCooldown: 4 + Math.random() * 4,
+      anchorX: 0, anchorY: 0, spotTimer: 0
     };
   }
 
@@ -2193,35 +2195,33 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
   }
 
   function launchClimbToUpper(f) {
-    const target = pickRandomTopPlatform();
+    // Prefer middle/input/lower platforms so they don't camp on Đơn trễ / Sắp trễ!
+    const midPool = platforms.filter(p => p.top > 110);
+    const target = midPool.length ? midPool[Math.floor(Math.random() * midPool.length)] : pickRandomArenaPlatform(f.grounded?.el);
     const dy = Math.max(60, f.y - target.top);
-    const style = ['zigzag', 'arc', 'straight', 'rocket'][Math.floor(Math.random() * 4)];
-    f.climbCooldown = 2.0 + Math.random() * 1.4;
+    const roll = Math.random();
+    const style = roll < 0.65 ? 'zigzag' : (roll < 0.85 ? 'arc' : 'straight');
+    f.climbCooldown = 3.2 + Math.random() * 1.5;
     f.lowTime = 0;
     f.grounded = null;
 
     if (style === 'zigzag') {
       f.mode = 'zigzag_climb';
       f.targetPlat = target;
-      f.zigzagBounces = 2 + Math.floor(Math.random() * 2);
+      f.zigzagBounces = dy > 220 ? 3 : 2;
       const dir = f.x < W * 0.5 ? -1 : 1;
-      f.vx = dir * 290;
-      f.vy = jumpSpeedForHeight(dy * 0.55, 1.15);
+      f.vx = dir * 270;
+      f.vy = jumpSpeedForHeight(dy * 0.48, 1.08);
       f.facing = dir;
       spawnDust(f.x, f.y, 6);
-    } else if (style === 'rocket') {
-      f.mode = 'rocket_climb';
-      f.targetPlat = target;
-      f.modeTimer = 0.65;
-      spawnFireBurst(f.x, f.y, f.accent, 10);
     } else if (style === 'arc') {
-      const vy = jumpSpeedForHeight(dy, 1.14);
-      const airT = Math.max(0.35, Math.abs(vy) / GRAVITY * 1.55);
-      const vx = Math.max(-360, Math.min(360, (target.cx - f.x) / airT));
+      const vy = jumpSpeedForHeight(dy, 1.06);
+      const airT = Math.max(0.35, Math.abs(vy) / GRAVITY * 1.5);
+      const vx = Math.max(-320, Math.min(320, (target.cx - f.x) / airT));
       startSquatJump(f, vx, vy);
     } else {
-      const vy = jumpSpeedForHeight(dy, 1.16);
-      startSquatJump(f, (target.cx - f.x) * 0.45, vy);
+      const vy = jumpSpeedForHeight(dy, 1.08);
+      startSquatJump(f, (target.cx - f.x) * 0.4, vy);
     }
   }
 
@@ -2321,9 +2321,30 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
     }
 
     // Guaranteed climb-back-up if stuck below search bar!
-    if (f.grounded && f.lowTime > 1.1 && f.climbCooldown <= 0) {
+    // Never camp on one spot for > 2s! Relocate smoothly across the screen
+    if (Math.hypot(f.x - f.anchorX, f.y - f.anchorY) < 32) {
+      f.spotTimer += dt;
+    } else {
+      f.anchorX = f.x; f.anchorY = f.y; f.spotTimer = 0;
+    }
+    if (f.grounded && f.spotTimer > 2.0 && f.jumpCooldown <= 0) {
+      f.spotTimer = 0;
+      const nextP = pickRandomArenaPlatform(f.grounded?.el);
+      const dxMove = nextP.cx - f.x;
+      const dyMove = f.y - nextP.top;
+      if (dyMove > 90) {
+        launchClimbToUpper(f);
+        if (f.mode === 'zigzag_climb') return;
+      } else {
+        const dirM = dxMove >= 0 ? 1 : -1;
+        startSquatJump(f, dirM * Math.min(240, Math.max(120, Math.abs(dxMove) * 1.1)), dyMove > 20 ? jumpSpeedForHeight(dyMove, 1.05) : -260);
+      }
+    }
+
+    // Only climb from bottom after 1.8s (calm, v30 rhythm — never non-stop hopping!)
+    if (f.grounded && f.lowTime > 1.8 && f.climbCooldown <= 0) {
       launchClimbToUpper(f);
-      if (f.mode === 'zigzag_climb' || f.mode === 'rocket_climb') return;
+      if (f.mode === 'zigzag_climb') return;
     }
 
     // Fun search-box dive
@@ -2372,7 +2393,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
       if (f.mode === 'flee') {
         const fleeDir = dx >= 0 ? -1 : 1;
         f.vx += (fleeDir * 225 - f.vx) * Math.min(1, dt * 8);
-        if (f.grounded && f.jumpCooldown <= 0 && Math.random() < 0.08) {
+        if (f.grounded && f.jumpCooldown <= 0 && Math.random() < 0.035) {
           startSquatJump(f, fleeDir * 210, -370 - Math.random() * 80);
         }
         if ((f.x < 34 && fleeDir < 0) || (f.x > W - 34 && fleeDir > 0)) {
@@ -2401,7 +2422,7 @@ window.__showCancelToast = function showCancelToast(message, kind = 'reject') {
         }
         if (f.grounded && f.jumpCooldown <= 0) {
           const foeAbove = foe.y < f.y - 36;
-          if (foeAbove || Math.random() < 0.012) {
+          if ((foeAbove && f.y - foe.y > 55) || Math.random() < 0.006) {
             const up = foeAbove ? jumpSpeedForHeight(f.y - foe.y + 30, 1.1) : -340;
             startSquatJump(f, (dx >= 0 ? 1 : -1) * (120 + Math.random() * 70), up);
           }
