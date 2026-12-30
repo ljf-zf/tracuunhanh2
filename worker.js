@@ -3267,13 +3267,13 @@ export class NhapHangStore {
 
     // Quét lại một lần các đơn gần đây từng bị đọc sót logo Ahamove
     this.sql.exec('CREATE TABLE IF NOT EXISTS carrier_meta (key TEXT PRIMARY KEY)');
-    if (!this.sql.exec("SELECT key FROM carrier_meta WHERE key = 'rescan_logo_v1'").toArray().length) {
+    if (!this.sql.exec("SELECT key FROM carrier_meta WHERE key = 'rescan_logo_v2'").toArray().length) {
       const fromDay = new Date(Date.now() + 7 * 3600 * 1000 - 3 * 86400 * 1000).toISOString().slice(2, 10).replace(/-/g, '');
       this.sql.exec(
         "UPDATE carrier_scan SET status = 'pending', attempts = 0, lease_until = NULL, updated_at = ? WHERE status = 'unknown' AND (source IS NULL OR source = 'pdf') AND substr(order_code, 1, 6) >= ?",
         Date.now(), fromDay
       );
-      this.sql.exec("INSERT INTO carrier_meta (key) VALUES ('rescan_logo_v1')");
+      this.sql.exec("INSERT INTO carrier_meta (key) VALUES ('rescan_logo_v2')");
     }
 
     if (request.method === 'POST' && p === '/carrier-lookup') {
